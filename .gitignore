@@ -24,5 +24,18 @@ desktop/pack/
 Thumbs.db
 *.log
 
+# 本地个人环境（不要进仓库）
+.claude/settings.local.json
+.env
+.env.*
+!.env.example
+
+# SQLite 残留：-wal/-shm/-bak 都是打开数据库时本机生成的
+*.db
+*.db-wal
+*.db-shm
+*.db.bak
+*.db-journal
+
 # WorkBuddy 本地记忆/会话数据
 .workbuddy/
