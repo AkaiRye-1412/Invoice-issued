@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>发票 PDF 抓取工具 · 原型</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="backdrop">
+    <div class="window" id="appWindow">
+
+      <!-- 标题栏 -->
+      <header class="titlebar">
+        <div class="titlebar-dots">
+          <span class="dot red"></span>
+          <span class="dot yellow"></span>
+          <span class="dot green"></span>
+        </div>
+        <div class="titlebar-title">发票 PDF 抓取工具</div>
+        <div class="titlebar-hint">页面原型 · 仅演示交互</div>
+      </header>
+
+      <div class="window-body">
+
+        <!-- 配置区 -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>抓取配置</h2>
+            <span class="panel-sub">保存一次，长期复用</span>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="mailAccount">邮箱地址</label>
+              <input id="mailAccount" type="email" placeholder="例如 12345678@qq.com" value="88888888@qq.com">
+            </div>
+
+            <div class="field">
+              <label for="authCode">
+                授权码
+                <span class="tip" data-tip="QQ 邮箱网页版「设置 → 账户」中开启 IMAP/SMTP 服务后生成的一段字符串，填一次长期有效">?</span>
+              </label>
+              <div class="input-with-btn">
+                <input id="authCode" type="password" placeholder="已保存，留空则不变" value="">
+                <button type="button" class="ghost-btn" id="togglePwd" title="显示/隐藏">显示</button>
+              </div>
+              <div class="field-note auth-note" id="authNote" hidden>更换邮箱后必须重新填写授权码</div>
+            </div>
+
+            <div class="field">
+              <label for="senders">
+                发件人白名单
+                <span class="field-note">多个用逗号分隔，任一命中即可</span>
+              </label>
+              <input id="senders" type="text" placeholder="留空表示不限，例：invoice@meituan.com, noreply@12306.cn"
+                     value="invoice@meituan.com, service@sina.com">
+            </div>
+
+            <div class="field">
+              <label for="keywords">
+                主题关键词
+                <span class="field-note">包含即命中，多个用逗号分隔</span>
+              </label>
+              <input id="keywords" type="text" placeholder="留空表示不限，例：发票, 电子发票" value="发票">
+            </div>
+
+            <div class="field field-date">
+              <label>时间范围<span class="field-note">留空表示不限</span></label>
+              <div class="date-range">
+                <input id="dateFrom" type="date" value="">
+                <span class="date-sep">至</span>
+                <input id="dateTo" type="date" value="">
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="saveDir">
+                保存目录
+                <span class="field-note">更换目录后，已抓过的附件会在新目录重新下载</span>
+              </label>
+              <div class="input-with-btn">
+                <input id="saveDir" type="text" readonly placeholder="选择一个文件夹"
+                       value="D:\发票\2026">
+                <button type="button" class="ghost-btn" id="pickDirBtn">选择…</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="rule-hint">
+            <span class="rule-hint-title">生效规则</span>
+            <span>三类条件之间为 <b>且</b>：发件人命中 且 主题含关键词 且 在时间范围内</span>
+          </div>
+
+          <div class="rule-hint demo-hint">
+            <span class="rule-hint-title">演示</span>
+            <span>把保存目录改成一个包含“已拔出”字样的路径，可模拟「目录不可用预检中止」（R23）</span>
+          </div>
+
+          <div class="panel-foot">
+            <div class="save-state" id="saveState">配置已保存</div>
+            <div class="actions">
+              <button type="button" class="ghost-btn" id="resetBtn">恢复默认</button>
+              <button type="button" class="ghost-btn" id="saveBtn">保存配置</button>
+              <button type="button" class="primary-btn" id="startBtn">开始抓取</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 进度 / 结果区 -->
+        <section class="panel result-panel">
+          <div class="panel-head">
+            <h2>抓取进度</h2>
+            <span class="panel-sub" id="resultSub">尚未开始</span>
+          </div>
+
+          <div class="progress-block" id="progressBlock" hidden>
+            <div class="progress-top">
+              <span class="stage-text" id="stageText">准备中…</span>
+              <span class="count-text" id="countText">0 / 0</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progressFill"></div>
+            </div>
+          </div>
+
+          <div class="result-summary" id="resultSummary" hidden>
+            <div class="summary-cell ok">
+              <span class="summary-num" id="okNum">0</span>
+              <span class="summary-label">成功</span>
+            </div>
+            <div class="summary-cell fail">
+              <span class="summary-num" id="failNum">0</span>
+              <span class="summary-label">失败</span>
+            </div>
+            <div class="summary-cell skip">
+              <span class="summary-num" id="skipNum">0</span>
+              <span class="summary-label">跳过（已抓过）</span>
+            </div>
+            <button type="button" class="link-btn" id="openLogBtn">查看日志</button>
+          </div>
+
+          <div class="empty-hint" id="emptyHint">
+            <div class="empty-icon">📬</div>
+            <p>点击「开始抓取」后，这里显示进度与最终结果</p>
+            <p class="empty-note">明细（成功/失败/跳过）写入日志文件，界面只显示汇总数量；点「查看日志」看本轮明细</p>
+          </div>
+        </section>
+
+      </div>
+
+      <footer class="statusbar">
+        <span id="statusText">就绪</span>
+        <span class="status-right">QQ 邮箱 · 只读模式　|　演示：抓取中按 Ctrl+Alt+B 模拟断线</span>
+      </footer>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

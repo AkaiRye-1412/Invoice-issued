@@ -1,0 +1,25 @@
+# 运行时数据（不进版本库，见 02 §4.1）
+data/
+logs/
+dist/
+
+# 构建产物
+backend/target/
+frontend/dist/
+frontend/node_modules/
+desktop/node_modules/
+desktop/dist/
+desktop/app/
+desktop/out/
+desktop/release/
+
+# 工具与系统
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
+
+# WorkBuddy 本地记忆/会话数据
+.workbuddy/

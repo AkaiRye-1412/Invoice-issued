@@ -1,0 +1,33 @@
+server:
+  address: 127.0.0.1          # API-01：仅监听本机
+  port: ${APP_PORT:18730}
+  shutdown: graceful
+
+spring:
+  application:
+    name: invoice-grabber
+  datasource:
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 4
+      connection-timeout: 10000
+  sql:
+    init:
+      mode: never             # 建表由 DatabaseInitializer 统一负责（含完整性自检）
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+
+app:
+  # 启动令牌：Electron 每次启动随机生成，经环境变量注入；开发期用固定值
+  token: ${APP_TOKEN:dev-token}
+  # 数据与日志根目录：开发期 ./，生产期 = 安装目录（见 02 §2.0）
+  base-dir: ${APP_BASE_DIR:.}
+
+logging:
+  level:
+    root: INFO
+    com.invoice.grabber: INFO
