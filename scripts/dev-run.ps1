@@ -1,4 +1,4 @@
-# 开发期联调：后端（固定端口 18730）+ Vite 开发服务器（5173）
+﻿# 开发期联调：后端（固定端口 18730）+ Vite 开发服务器（5173）
 #
 # 用法：在项目根执行  powershell -ExecutionPolicy Bypass -File scripts/dev-run.ps1
 # 说明：开发期令牌固定为 dev-token（与 application.yml 默认值一致），便于浏览器直连调试；
