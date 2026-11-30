@@ -59,7 +59,7 @@ public final class FileSaver {
     }
 
     /**
-     * 保存一个附件。
+     * 保存一个附件（不管内容是否重复都写新文件，重复时按重名规则加序号）。
      *
      * @param root         保存根目录（配置里的原值）
      * @param receivedAt   邮件到达时间毫秒，决定 {@code 年/月}
@@ -69,20 +69,57 @@ public final class FileSaver {
      */
     public SavedFile save(Path root, long receivedAt, String originalName, int index, InputStream in)
             throws IOException {
+        return write(root, receivedAt, originalName, index, in, false).file();
+    }
+
+    /**
+     * 保存一个附件，但**同名且同大小视为同一份内容**：直接复用盘上那个文件，不写新文件。
+     *
+     * <p>为什么要有这一层（2026-11-30 用户确认）：同一张发票被重复投递时（如 12306 把同一份
+     * PDF 发两封邮件），两封邮件的 UID 不同，按 {@code (mail_uid, attachment_id)} 去重判不出来，
+     * 结果盘上多出一份 {@code 发票(1).pdf}。这层按"内容指纹 = 文件名 + 字节数"判，
+     * 与 UID 无关。
+     *
+     * <p>比对放在**字节到手之后**：BODYSTRUCTURE 给的 size 是 base64 编码后的长度，
+     * 与落盘字节数不是一回事，拿它当大小会永远判不中（所以宁可先下到临时文件再比）。
+     */
+    public SaveOutcome saveOrReuse(Path root, long receivedAt, String originalName, int index,
+            InputStream in) throws IOException {
+        return write(root, receivedAt, originalName, index, in, true);
+    }
+
+    private SaveOutcome write(Path root, long receivedAt, String originalName, int index, InputStream in,
+            boolean reuseSameContent) throws IOException {
         String year = String.valueOf(yearOf(receivedAt));
         String month = String.format("%02d", monthOf(receivedAt));
         Path dir = root.resolve(year).resolve(month);
         Files.createDirectories(dir);
         cleanStaleTempFiles(dir);
 
-        String fileName = uniqueName(dir, FileNameSanitizer.sanitize(originalName, index));
-        String relative = year + "/" + month + "/" + fileName;
-        Path target = dir.resolve(fileName);
+        String baseName = FileNameSanitizer.sanitize(originalName, index);
         Path temp = dir.resolve(TEMP_PREFIX + UUID.randomUUID() + TEMP_SUFFIX);
 
         long size;
         try {
             size = Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException e) {
+            deleteQuietly(temp);
+            throw e;
+        }
+
+        String yearMonth = year + "/" + month + "/";
+        if (reuseSameContent) {
+            Path same = sameContentFile(dir, baseName, size);
+            if (same != null) {
+                deleteQuietly(temp);
+                return SaveOutcome.reused(new SavedFile(same, yearMonth + baseName, baseName, size));
+            }
+        }
+
+        String fileName = uniqueName(dir, baseName);
+        String relative = yearMonth + fileName;
+        Path target = dir.resolve(fileName);
+        try {
             move(temp, target);
         } catch (IOException | RuntimeException e) {
             deleteQuietly(temp);
@@ -90,7 +127,26 @@ public final class FileSaver {
             reserved.remove(target.normalize().toString());
             throw e;
         }
-        return new SavedFile(target, relative, fileName, size);
+        return SaveOutcome.written(new SavedFile(target, relative, fileName, size));
+    }
+
+    /**
+     * 目录里是否已经有一模一样的内容：文件名相同（清洗后的基名）且字节数相同。
+     *
+     * <p>只在基名上比，不去枚举 {@code 名字(1).pdf} 这类历史副本——那种副本正是本方法要避免再产生的。
+     * 下载是单线程顺序执行，不会出现"另一个线程正写到一半"的同名文件。
+     */
+    private static Path sameContentFile(Path dir, String baseName, long size) {
+        Path candidate = dir.resolve(baseName);
+        if (!Files.isRegularFile(candidate)) {
+            return null;
+        }
+        try {
+            return Files.size(candidate) == size ? candidate : null;
+        } catch (IOException e) {
+            // 读不到大小就当它不是同一份，宁可多存一份也不要误判成重复而丢文件
+            return null;
+        }
     }
 
     int yearOf(long millis) {

@@ -50,6 +50,51 @@ class FileSaverTest {
     }
 
     @Test
+    @DisplayName("同名且同大小：判为同一份内容，不写新文件也不产生 (1) 副本")
+    void sameNameAndSizeIsReused() throws Exception {
+        FileSaver saver = new FileSaver();
+        byte[] pdf = "%PDF-1.7 same invoice".getBytes(StandardCharsets.UTF_8);
+
+        SaveOutcome first = saver.saveOrReuse(root, NOV_10, "发票.pdf", 1, new ByteArrayInputStream(pdf));
+        SaveOutcome second = saver.saveOrReuse(root, NOV_10, "发票.pdf", 1, new ByteArrayInputStream(pdf));
+
+        assertFalse(first.duplicate());
+        assertEquals("2026/11/发票.pdf", first.file().relativePath());
+
+        assertTrue(second.duplicate(), "同名同大小应判为重复");
+        assertEquals("2026/11/发票.pdf", second.file().relativePath(), "复用原文件，而不是 发票(1).pdf");
+        try (var files = Files.list(root.resolve("2026/11"))) {
+            assertEquals(List.of("发票.pdf"), files.map(p -> p.getFileName().toString()).sorted().toList());
+        }
+    }
+
+    @Test
+    @DisplayName("同名但大小不同：不算重复，仍另存为 (1)")
+    void sameNameDifferentSizeIsKept() throws Exception {
+        FileSaver saver = new FileSaver();
+        saver.saveOrReuse(root, NOV_10, "发票.pdf", 1, bytes("短内容"));
+
+        SaveOutcome second = saver.saveOrReuse(root, NOV_10, "发票.pdf", 1, bytes("这条内容明显更长一些"));
+
+        assertFalse(second.duplicate(), "大小不同不能判成同一份");
+        assertEquals("发票(1).pdf", second.file().fileName());
+    }
+
+    @Test
+    @DisplayName("复用时也不留临时文件")
+    void reuseLeavesNoTempFile() throws Exception {
+        FileSaver saver = new FileSaver();
+        saver.saveOrReuse(root, NOV_10, "发票.pdf", 1, bytes("A"));
+
+        saver.saveOrReuse(root, NOV_10, "发票.pdf", 1, bytes("A"));
+
+        try (var files = Files.list(root.resolve("2026/11"))) {
+            assertTrue(files.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")),
+                    "临时文件必须清干净");
+        }
+    }
+
+    @Test
     @DisplayName("同一轮里的同名附件自动加序号，不互相覆盖")
     void sameNameInOneRunGetsSequence() throws Exception {
         FileSaver saver = new FileSaver();

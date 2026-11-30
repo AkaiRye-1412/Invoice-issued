@@ -16,7 +16,7 @@ import com.invoice.grabber.infra.mail.JakartaAttachmentFetcher;
 import com.invoice.grabber.infra.mail.MailErrors;
 import com.invoice.grabber.service.filter.PendingAttachment;
 import com.invoice.grabber.service.save.FileSaver;
-import com.invoice.grabber.service.save.SavedFile;
+import com.invoice.grabber.service.save.SaveOutcome;
 
 /**
  * M4 附件下载：按清单逐个取回 PDF 并交给 {@link FileSaver} 落盘。
@@ -31,8 +31,9 @@ import com.invoice.grabber.service.save.SavedFile;
  *       "不知道算不算成功"的记录（2026-11-30 二轮确认）。</li>
  * </ol>
  *
- * <p>本类不查库、不做去重：跳过项由编排层在调用前用 {@code grab_record} 判掉（M6）。
- * 这样下载层可以在内存清单上跑单测，不需要数据库。
+ * <p>本类不查库：跳过项由编排层在调用前用 {@code grab_record} 判掉（M6）。唯一在这里做的一层
+ * 判断是"同名同大小即同一份内容"（{@link FileSaver#saveOrReuse}）——它只看磁盘，不需要数据库，
+ * 用来挡住"同一张发票被重复投递、UID 却不同"的情况（这类按 UID 去重判不出来）。
  */
 public final class AttachmentDownloader {
 
@@ -58,6 +59,7 @@ public final class AttachmentDownloader {
             Consumer<DownloadResult> onResult) {
         saver.beginRun();
         int ok = 0;
+        int duplicate = 0;
         int failed = 0;
         int processed = 0;
         boolean stopped = false;
@@ -69,10 +71,12 @@ public final class AttachmentDownloader {
             }
             DownloadResult result = downloadOne(item, root);
             processed++;
-            if (result.success()) {
-                ok++;
-            } else {
+            if (!result.success()) {
                 failed++;
+            } else if (result.duplicate()) {
+                duplicate++;
+            } else {
+                ok++;
             }
             if (onResult != null) {
                 onResult.accept(result);
@@ -82,9 +86,9 @@ public final class AttachmentDownloader {
         if (stopped) {
             log.info("[下载中止] 已处理 {} / {}（未处理的不计失败）", processed, items.size());
         } else {
-            log.info("[下载完成] 成功 {}，失败 {}", ok, failed);
+            log.info("[下载完成] 成功 {}，内容重复 {}，失败 {}", ok, duplicate, failed);
         }
-        return new DownloadSummary(ok, failed, processed, stopped);
+        return new DownloadSummary(ok, duplicate, failed, processed, stopped);
     }
 
     /**
@@ -95,10 +99,16 @@ public final class AttachmentDownloader {
     public DownloadResult downloadOne(PendingAttachment item, Path root) {
         String display = displayName(item);
         try (InputStream in = fetcher.open(item.mailUid(), item.index())) {
-            SavedFile saved = saver.save(root, item.receivedAt(), item.fileName(), item.index(), in);
-            log.info("[成功] {} → 已保存 {}", display, saved.relativePath());
+            SaveOutcome saved = saver.saveOrReuse(root, item.receivedAt(), item.fileName(), item.index(), in);
+            if (saved.duplicate()) {
+                // 同一份发票被重复投递：内容已在盘上，不写新文件，但记录照写（避免下轮又下一遍）
+                log.info("[跳过] {} → 本地已有同名同大小文件 {}", display, saved.file().relativePath());
+                return DownloadResult.duplicate(item.mailUid(), item.attachmentId(), item.fileName(),
+                        saved.file().relativePath(), saved.file().size());
+            }
+            log.info("[成功] {} → 已保存 {}", display, saved.file().relativePath());
             return DownloadResult.ok(item.mailUid(), item.attachmentId(), item.fileName(),
-                    saved.relativePath(), saved.size());
+                    saved.file().relativePath(), saved.file().size());
         } catch (AttachmentFetchException e) {
             if (e.kind() == AttachmentFetchException.Kind.CONNECTION_LOST) {
                 // 连接死了：继续下一个只会逐个超时，交给编排层中止本轮

@@ -127,6 +127,48 @@ class GrabRunnerTest {
     }
 
     @Test
+    @DisplayName("同一张发票被两封邮件重复投递：只落一份，第二封计跳过并写记录")
+    void duplicateContentIsSkippedInsteadOfCopied() throws Exception {
+        // uid 不同、附件名与字节完全相同（12306 会把同一份 PDF 发两遍）
+        server.setMessages(List.of(invoiceMail(201L), invoiceMail(203L)));
+        MemoryStore store = new MemoryStore();
+        RecordingListener listener = new RecordingListener();
+
+        GrabResult result = runner(okConnector(), store).run(settings(root.toString()), null, listener);
+
+        assertEquals(RunOutcome.COMPLETED, result.outcome());
+        assertEquals(1, result.ok(), "只应真正写一份");
+        assertEquals(1, result.skip(), "重复投递的那封计入跳过");
+        assertEquals(0, result.fail());
+        assertEquals(2, result.total());
+        assertEquals(2, result.processed());
+
+        try (var files = Files.list(root.resolve("2026/11"))) {
+            assertEquals(List.of("发票.pdf"), files.map(p -> p.getFileName().toString()).sorted().toList(),
+                    "不该出现 发票(1).pdf");
+        }
+        assertEquals(2, store.saved.size(), "重复的那条也要写记录，否则下轮又下一遍");
+        assertTrue(listener.logs.stream().anyMatch(t -> t.startsWith("[跳过]") && t.contains("内容重复")),
+                listener.logs.toString());
+    }
+
+    @Test
+    @DisplayName("同名但内容不同（大小不同）仍然各存一份")
+    void sameNameDifferentContentIsKeptSeparately() throws Exception {
+        // 名字相同、字节数不同：不是同一份内容，必须各存一份（发票(1).pdf）
+        server.setMessages(List.of(invoiceMail(201L, INVOICE),
+                invoiceMail(204L, "%PDF-1.7 another invoice".getBytes(StandardCharsets.UTF_8))));
+
+        GrabResult result = runner(okConnector(), new MemoryStore())
+                .run(settings(root.toString()), null, null);
+
+        assertEquals(2, result.ok());
+        assertEquals(0, result.skip());
+        assertTrue(Files.exists(root.resolve("2026/11/发票.pdf")));
+        assertTrue(Files.exists(root.resolve("2026/11/发票(1).pdf")));
+    }
+
+    @Test
     @DisplayName("一封都不匹配时正常结束，不算失败")
     void emptyResultIsCompleted() {
         RecordingListener listener = new RecordingListener();
@@ -305,7 +347,16 @@ class GrabRunnerTest {
     }
 
     private static FakeImapServer.Mail invoiceMail() {
-        byte[] pdf = Base64.getEncoder().encode(INVOICE);
+        return invoiceMail(201L, INVOICE);
+    }
+
+    private static FakeImapServer.Mail invoiceMail(long uid) {
+        return invoiceMail(uid, INVOICE);
+    }
+
+    /** 一封带单个 PDF 附件的发票邮件；{@code pdfBytes} 不同即"同名但内容不同"的场景。 */
+    private static FakeImapServer.Mail invoiceMail(long uid, byte[] pdfBytes) {
+        byte[] pdf = Base64.getEncoder().encode(pdfBytes);
         byte[] text = "您的电子发票".getBytes(StandardCharsets.UTF_8);
         Map<String, byte[]> sections = new LinkedHashMap<>();
         sections.put("1", text);
@@ -317,7 +368,7 @@ class GrabRunnerTest {
                 + " NIL (\"ATTACHMENT\" (\"FILENAME\" \"=?UTF-8?B?5Y+R56WoLnBkZg==?=\")) NIL NIL)"
                 + " \"MIXED\" (\"BOUNDARY\" \"m1\") NIL NIL NIL)";
 
-        return new FakeImapServer.Mail(201, "10-Nov-2026 09:00:00 +0800",
+        return new FakeImapServer.Mail(uid, "10-Nov-2026 09:00:00 +0800",
                 "(NIL \"=?UTF-8?B?5Y+R56Wo?=\" ((\"Billing\" NIL \"billing\" \"meituan.com\")) NIL NIL NIL NIL NIL NIL NIL)",
                 bodyStructure, sections);
     }

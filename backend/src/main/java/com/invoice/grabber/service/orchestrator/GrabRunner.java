@@ -149,7 +149,18 @@ public final class GrabRunner {
             try {
                 summary = downloader.run(pending, Path.of(saveDir), cancelled, result -> {
                     c.current++;
-                    if (result.success()) {
+                    if (!result.success()) {
+                        c.fail++;
+                        out.onLog("fail", "[失败] " + shownName(result)
+                                + " → " + result.reason() + "，下轮自动重试");
+                    } else if (result.duplicate()) {
+                        // 同名同大小：内容已在盘上，没写新文件，所以不算"成功"
+                        c.skip++;
+                        // 记录也要写：否则下轮它仍不在已抓集合里，会再下一遍（虽然不会再落盘，但白费流量）
+                        persist(saveDir, result);
+                        out.onLog("skip", "[跳过] " + shownName(result)
+                                + " → 本地已有同名同大小文件，内容重复");
+                    } else {
                         c.ok++;
                         if (!persist(saveDir, result)) {
                             out.onLog("info", "[警告] " + shownName(result)
@@ -157,10 +168,6 @@ public final class GrabRunner {
                         }
                         out.onLog("ok", "[成功] " + shownName(result)
                                 + " → 已保存 " + result.relativePath());
-                    } else {
-                        c.fail++;
-                        out.onLog("fail", "[失败] " + shownName(result)
-                                + " → " + result.reason() + "，下轮自动重试");
                     }
                     out.onProgress(c.snapshot());
                 });
@@ -185,7 +192,11 @@ public final class GrabRunner {
         }
     }
 
-    /** 落盘成功后写一条记录；失败只降级为一条警告日志，不改变"成功"计数（文件确实已在盘上）。 */
+    /**
+     * 落盘成功后写一条记录；内容重复（复用已有文件）时也写，避免下轮重新下载。
+     *
+     * <p>失败只降级为一条警告日志，不改变"成功"计数（文件确实已在盘上）。
+     */
     private boolean persist(String saveDir, DownloadResult result) {
         String relative = result.relativePath();
         if (relative == null || relative.isBlank()) {
