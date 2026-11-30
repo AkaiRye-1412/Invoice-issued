@@ -14,6 +14,8 @@ import com.invoice.grabber.dto.ConfigSaveRequest;
 import com.invoice.grabber.dto.ViewDtos;
 import com.invoice.grabber.entity.ConfigEntity;
 import com.invoice.grabber.infra.dpapi.DpapiCrypto;
+import com.invoice.grabber.infra.mail.MailCredentials;
+import com.invoice.grabber.infra.mail.MailErrors;
 import com.invoice.grabber.mapper.ConfigMapper;
 
 /**
@@ -105,6 +107,36 @@ public class ConfigService {
                     .set(ConfigEntity::getUpdatedAt, now));
         }
         return now;
+    }
+
+    /**
+     * 取本轮登录凭据（04 §3.5 业务规则 2）：缺邮箱/授权码 → {@code 2003}，解不开密文 → {@code 3003}。
+     *
+     * <p>必须<b>在进入状态机之前</b>调用：{@code 3003} 是"本机环境变了"这种同步就能判定的问题，
+     * 让用户在点开始的一瞬间就知道要重填，而不是等 SSE 推个 {@code aborted}。
+     */
+    public MailCredentials requireCredentials() {
+        ConfigEntity e = configMapper.selectById(CONFIG_ID);
+        String account = e == null ? "" : nvl(e.getMailAccount()).trim();
+        String cipher = e == null ? "" : nvl(e.getAuthCode()).trim();
+        if (account.isEmpty() || cipher.isEmpty()) {
+            throw new BizException(ErrorCode.CONFIG_INCOMPLETE, ErrorCode.messageOf(ErrorCode.CONFIG_INCOMPLETE));
+        }
+
+        String plain;
+        try {
+            if (!DpapiCrypto.supported()) {
+                throw new IllegalStateException("当前系统不是 Windows，无法解密 DPAPI 密文");
+            }
+            plain = DpapiCrypto.decrypt(cipher);
+        } catch (IllegalStateException ex) {
+            // 换机器 / 换 Windows 用户 / 库被拷走：只能重填，不能当"授权码错了"（评审 E3）
+            throw MailErrors.undecryptable(ex);
+        }
+        if (plain.isBlank()) {
+            throw new BizException(ErrorCode.CONFIG_INCOMPLETE, ErrorCode.messageOf(ErrorCode.CONFIG_INCOMPLETE));
+        }
+        return new MailCredentials(account, plain);
     }
 
     private String encrypt(String plain) {

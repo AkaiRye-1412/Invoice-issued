@@ -15,6 +15,7 @@ public class SystemController {
 
     @GetMapping("/health")
     public ApiResponse<Map<String, String>> health() {
-        return ApiResponse.ok(Map.of("status", "UP", "version", "0.1.0-m0"));
+        // 只报后端契约版本，不带里程碑后缀：那个后缀每次迭代都会过时，反而误导排障
+        return ApiResponse.ok(Map.of("status", "UP", "version", "0.1.0"));
     }
 }
