@@ -76,6 +76,8 @@ class JakartaMailConnectorTest {
             assertEquals("60000", props.get("mail.imaps.timeout"));
             assertEquals("imap.qq.com", props.get("mail.imaps.host"));
             assertEquals("993", props.get("mail.imaps.port"));
+            // R18：取附件内容用 BODY.PEEK，不能因为下载而把邮件标为已读
+            assertEquals("true", props.get("mail.imaps.peek"), "下载附件必须 PEEK，否则会改服务端邮件状态");
         }
     }
 

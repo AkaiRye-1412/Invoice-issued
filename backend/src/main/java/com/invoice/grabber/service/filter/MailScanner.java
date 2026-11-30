@@ -50,7 +50,8 @@ public final class MailScanner {
             }
             matched++;
             for (MailAttachment attachment : filter.pdfAttachments(message)) {
-                pending.add(new PendingAttachment(message.uid(), attachment.attachmentId(),
+                pending.add(new PendingAttachment(message.uid(), message.receivedAt(),
+                        attachment.index(), attachment.attachmentId(),
                         attachment.fileName(), attachment.contentType(), attachment.size()));
             }
         }

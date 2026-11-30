@@ -134,6 +134,8 @@ public final class JakartaMailConnector implements MailConnector, AutoCloseable 
         props.put("mail.imaps.timeout", String.valueOf(endpoint.readTimeoutMs()));
         // 只取需要的部分，避免 M3 扫描时整封拉取（配合 M3 的 header-only 策略）
         props.put("mail.imaps.partialfetch", "true");
+        // R18：下载附件用 BODY.PEEK，绝不能因为"取内容"而让服务端把邮件标成已读
+        props.put("mail.imaps.peek", "true");
         // QQ 的附件名常带 RFC 2047 编码，不打开会得到一堆 =?UTF-8?B?...?=
         props.put("mail.mime.decodefilename", "true");
         return Session.getInstance(props);
