@@ -6,7 +6,8 @@
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "start": "npm run build && electron ."
+    "start": "npm run build && electron .",
+    "dev": "npm run build && node scripts/dev.js"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",

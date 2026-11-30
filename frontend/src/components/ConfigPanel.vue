@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, ref } from 'vue'
+import { ElMessage, type InputInstance } from 'element-plus'
 import { endOfDay, startOfDay, useConfigStore } from '../stores/config'
 
 const store = useConfigStore()
+const dirInputRef = ref<InputInstance>()
 
 const fromDate = computed<Date | null>({
   get: () => (store.form.dateFrom === null ? null : new Date(store.form.dateFrom)),
@@ -31,6 +32,14 @@ function disableTo(date: Date): boolean {
 function onReset(): void {
   store.resetFilters()
   ElMessage.warning('已恢复默认（筛选条件已清空，尚未保存）')
+}
+
+/** 浏览器预览没有系统选择框，把焦点交给输入框，用户能立刻开始粘贴路径。 */
+async function onPick(): Promise<void> {
+  const opened = await store.pickFolder()
+  if (!opened) {
+    dirInputRef.value?.focus()
+  }
 }
 </script>
 
@@ -114,11 +123,12 @@ function onReset(): void {
       <el-form-item label="保存目录" :error="store.errors.saveDir">
         <div class="dir-row">
           <el-input
+            ref="dirInputRef"
             v-model="store.form.saveDir"
             :readonly="store.isDesktop"
             placeholder="请选择保存目录"
           />
-          <el-button @click="store.pickFolder">选择…</el-button>
+          <el-button @click="onPick">选择…</el-button>
         </div>
         <p v-if="!store.isDesktop" class="field-hint">浏览器环境无法弹窗，请直接填写完整路径</p>
       </el-form-item>

@@ -262,17 +262,27 @@ export const useConfigStore = defineStore('config', () => {
     await load()
   }
 
-  async function pickFolder(): Promise<void> {
+  /**
+   * 打开系统目录选择框。
+   *
+   * @return 是否真的弹出了系统对话框；false 表示当前环境（浏览器预览）没有这个能力，
+   *         调用方应把焦点交给输入框让用户手填——静默 return 会让人以为按钮是坏的。
+   */
+  async function pickFolder(): Promise<boolean> {
     const bridge = window.desktop
-    if (!bridge?.pickFolder) return
+    if (!bridge?.pickFolder) {
+      ElMessage.info('浏览器预览无法弹出系统选择框，请直接粘贴完整路径；用桌面程序启动时此按钮可用')
+      return false
+    }
     const picked = await bridge.pickFolder()
-    if (!picked) return
+    if (!picked) return true
     const changed = picked !== form.saveDir
     form.saveDir = picked
     if (changed) {
       // 06 X4：去重按保存目录隔离，改目录必然重下一份，必须提示
       ElMessage.warning(`保存目录已设置为 ${picked}（新目录下已抓过的附件会重新下载一次）`)
     }
+    return true
   }
 
   return {
