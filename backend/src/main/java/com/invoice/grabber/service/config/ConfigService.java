@@ -17,6 +17,7 @@ import com.invoice.grabber.infra.dpapi.DpapiCrypto;
 import com.invoice.grabber.infra.mail.MailCredentials;
 import com.invoice.grabber.infra.mail.MailErrors;
 import com.invoice.grabber.mapper.ConfigMapper;
+import com.invoice.grabber.service.filter.FilterCriteria;
 
 /**
  * 配置读写（M1）。
@@ -116,7 +117,27 @@ public class ConfigService {
      * 让用户在点开始的一瞬间就知道要重填，而不是等 SSE 推个 {@code aborted}。
      */
     public MailCredentials requireCredentials() {
+        return credentialsOf(configMapper.selectById(CONFIG_ID));
+    }
+
+    /**
+     * 取一轮抓取所需的完整配置快照（04 §3.5 规则 3 / Q2）。
+     *
+     * <p>与 {@link #requireCredentials()} 同源校验：缺邮箱/授权码 → {@code 2003}，
+     * 密文解不开 → {@code 3003}，两者都在进入状态机之前同步抛出。
+     * 保存目录只做原值透传，可用性由预检阶段实测（{@code 5001} → {@code PRECHECK_FAIL}）。
+     */
+    public GrabSettings loadSettings() {
         ConfigEntity e = configMapper.selectById(CONFIG_ID);
+        MailCredentials credentials = credentialsOf(e);
+        FilterCriteria criteria = e == null
+                ? FilterCriteria.all()
+                : new FilterCriteria(parseArray(e.getSenders()), parseArray(e.getKeywords()),
+                        e.getDateFrom(), e.getDateTo());
+        return new GrabSettings(credentials, criteria, e == null ? "" : nvl(e.getSaveDir()));
+    }
+
+    private MailCredentials credentialsOf(ConfigEntity e) {
         String account = e == null ? "" : nvl(e.getMailAccount()).trim();
         String cipher = e == null ? "" : nvl(e.getAuthCode()).trim();
         if (account.isEmpty() || cipher.isEmpty()) {
