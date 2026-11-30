@@ -52,10 +52,17 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     | null
 
   if (!response.ok) {
-    throw new ApiError(body?.code ?? response.status, body?.message ?? `请求失败（HTTP ${response.status}）`)
+    // 后端没起来时 Vite 代理连不上目标，会直接回 500/502 且响应体不是 JSON。
+    // 这种情况必须说清「后端没启动」，否则界面只会甩一串「请求失败（HTTP 500）」，
+    // 用户看不出是自己没开后端（04 §2.3 只登记了业务 code，这属于连不通）。
+    const message =
+      body === null && response.status >= 500
+        ? `后端服务未连接（HTTP ${response.status}），请确认后端已启动`
+        : body?.message ?? `请求失败（HTTP ${response.status}）`
+    throw new ApiError(body?.code ?? response.status, message)
   }
   if (!body || body.code !== 0) {
-    throw new ApiError(body?.code ?? -1, body?.message ?? '未知错误')
+    throw new ApiError(body?.code ?? -1, body?.message ?? '后端返回格式异常')
   }
   return body.data
 }

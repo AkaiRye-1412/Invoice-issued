@@ -2,6 +2,8 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import ConfigPanel from './components/ConfigPanel.vue'
+import { ApiError } from './api/client'
+import { health } from './api/system'
 import { useConfigStore } from './stores/config'
 import { useGrabStore } from './stores/grab'
 
@@ -10,10 +12,27 @@ const config = useConfigStore()
 const logVisible = ref(false)
 
 onMounted(async () => {
+  // 后端没起来时先别打后续接口：一个请求弹一个「HTTP 500」只会淹掉真正的原因。
+  if (!(await probeBackend())) return
   // 配置先读：首屏要能判断"是否有未保存修改"，再决定开始按钮的提示（06 §3.1 第 1 步）
   await config.init()
   await store.init()
 })
+
+/** 探一次后端存活；连不通就只提示一句，页面保持"未连接"的只读态。 */
+async function probeBackend(): Promise<boolean> {
+  try {
+    await health()
+    return true
+  } catch (error) {
+    ElMessage.error(
+      error instanceof ApiError && error.code !== 0 && error.message.includes('未连接')
+        ? error.message
+        : '后端服务未连接，请先启动后端（scripts/dev-run.ps1）'
+    )
+    return false
+  }
+}
 
 async function openLog(): Promise<void> {
   await store.loadLog()
