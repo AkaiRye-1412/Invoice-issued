@@ -14,7 +14,7 @@ body {
 }
 
 .app {
-  max-width: 560px;
+  max-width: 640px;
   margin: 0 auto;
   padding: 20px 20px 28px;
 }
@@ -44,6 +44,72 @@ h1 {
   background: #fff;
   border: 1px solid #e8eaed;
   border-radius: 12px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.panel-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.panel-note {
+  font-size: 11px;
+  color: #a0a4ab;
+}
+
+.config-form .el-form-item {
+  margin-bottom: 14px;
+}
+
+.range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.range-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.range-sep {
+  font-size: 12px;
+  color: #8a8f99;
+}
+
+.dir-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.field-hint {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #a0a4ab;
+}
+
+.config-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.dirty-hint {
+  margin-left: auto;
+  font-size: 12px;
+  color: #8a6d1d;
 }
 
 .stage {

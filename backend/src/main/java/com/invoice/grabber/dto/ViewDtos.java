@@ -18,6 +18,10 @@ public final class ViewDtos {
                              String saveDir) {
     }
 
+    /** PUT /api/config 的 data：只回更新时间，不回显任何配置内容。 */
+    public record ConfigSaved(long updatedAt) {
+    }
+
     /** 进度快照；扫描阶段 total/current 为 0，前端不显示 x / N（Q5）。 */
     public record Progress(String stage,
                            String stageText,

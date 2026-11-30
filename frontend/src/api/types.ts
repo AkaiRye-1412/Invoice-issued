@@ -63,3 +63,29 @@ export interface AbortedEvent {
   fail: number
   skip: number
 }
+
+/** GET /api/config：授权码只给布尔值，永不回显明文（04 §3.2）。 */
+export interface ConfigView {
+  mailAccount: string
+  hasAuthCode: boolean
+  senders: string[]
+  keywords: string[]
+  dateFrom: number | null
+  dateTo: number | null
+  saveDir: string
+}
+
+/** PUT /api/config 请求体；authCode 为空串 = 保持库中原密文（评审 D4 例外由后端判定）。 */
+export interface ConfigSavePayload {
+  mailAccount: string
+  authCode: string
+  senders: string[]
+  keywords: string[]
+  dateFrom: number | null
+  dateTo: number | null
+  saveDir: string
+}
+
+export interface ConfigSaved {
+  updatedAt: number
+}

@@ -1,17 +1,40 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import ConfigPanel from './components/ConfigPanel.vue'
+import { useConfigStore } from './stores/config'
 import { useGrabStore } from './stores/grab'
 
 const store = useGrabStore()
+const config = useConfigStore()
 const logVisible = ref(false)
 
-onMounted(() => {
-  void store.init()
+onMounted(async () => {
+  // 配置先读：首屏要能判断"是否有未保存修改"，再决定开始按钮的提示（06 §3.1 第 1 步）
+  await config.init()
+  await store.init()
 })
 
 async function openLog(): Promise<void> {
   await store.loadLog()
   logVisible.value = true
+}
+
+/**
+ * 06 §3.1 守卫顺序：未保存 → 本地校验 → 再订阅 SSE 并 start。
+ * 第 1 步必须优先：用户改了邮箱没保存时，"请先保存"才是真正的原因。
+ */
+async function onStart(): Promise<void> {
+  if (config.dirty) {
+    ElMessage.warning('有未保存的配置修改，请先「保存配置」再开始抓取')
+    return
+  }
+  const message = config.validate()
+  if (message) {
+    ElMessage.error(message)
+    return
+  }
+  await store.start()
 }
 </script>
 
@@ -20,14 +43,21 @@ async function openLog(): Promise<void> {
     <header class="head">
       <div>
         <h1>发票抓取</h1>
-        <p class="sub">M0 骨架：进度与汇总走真实接口，下载为模拟数据</p>
+        <p class="sub">M1：配置可保存（授权码 DPAPI 加密），抓取仍为模拟数据</p>
       </div>
       <el-tag :type="store.connected ? 'success' : 'info'" effect="plain" size="small">
         {{ store.connected ? '已连接后端' : '未连接' }}
       </el-tag>
     </header>
 
+    <ConfigPanel />
+
     <section class="panel">
+      <div class="panel-head">
+        <h2>抓取</h2>
+        <span class="panel-note">手动触发 · 不常驻（R6）</span>
+      </div>
+
       <div class="stage">
         <span class="dot" :class="{ live: !store.canStart }"></span>
         <span class="stage-text">{{ store.stageText }}</span>
@@ -60,7 +90,7 @@ async function openLog(): Promise<void> {
       </div>
 
       <div class="actions">
-        <el-button v-if="store.canStart" type="primary" @click="store.start">开始抓取</el-button>
+        <el-button v-if="store.canStart" type="primary" @click="onStart">开始抓取</el-button>
         <el-button v-else type="danger" :disabled="store.stopping" @click="store.stop">
           {{ store.stopping ? '正在停止…' : '停止抓取' }}
         </el-button>
