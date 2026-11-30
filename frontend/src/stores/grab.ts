@@ -44,7 +44,16 @@ export const useGrabStore = defineStore('grab', () => {
   }
 
   async function refresh(): Promise<void> {
-    status.value = await api<Status>('/api/grab/status')
+    // connected 表示"后端可达"，不是"SSE 还开着"：
+    // 抓取结束会主动 closeStream()，若把 connected 挂在 SSE 上，
+    // 界面就会出现「抓取完成：成功 3」和「未连接」同时显示的怪状态。
+    try {
+      status.value = await api<Status>('/api/grab/status')
+      connected.value = true
+    } catch (error) {
+      connected.value = false
+      throw error
+    }
     if (status.value.progress) {
       stageText.value = status.value.progress.stageText
     } else if (status.value.lastResult) {
@@ -60,7 +69,6 @@ export const useGrabStore = defineStore('grab', () => {
       stream.close()
       stream = null
     }
-    connected.value = false
   }
 
   /** 先订阅再 start，避免漏掉后端并发推送的第一个 stage（02 §2.2 关键点）。 */

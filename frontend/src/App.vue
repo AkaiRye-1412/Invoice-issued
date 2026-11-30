@@ -62,10 +62,10 @@ async function onStart(): Promise<void> {
     <header class="head">
       <div>
         <h1>发票抓取</h1>
-        <p class="sub">M1：配置可保存（授权码 DPAPI 加密），抓取仍为模拟数据</p>
+        <p class="sub">M6：真实抓取（QQ 邮箱 IMAP），配置可保存（授权码 DPAPI 加密）</p>
       </div>
       <el-tag :type="store.connected ? 'success' : 'info'" effect="plain" size="small">
-        {{ store.connected ? '已连接后端' : '未连接' }}
+        {{ store.connected ? '后端已连接' : '后端未连接' }}
       </el-tag>
     </header>
 
