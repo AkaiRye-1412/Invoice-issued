@@ -1,6 +1,6 @@
 package com.invoice.grabber.service.orchestrator;
 
-import java.util.Set;
+import java.util.Map;
 
 /**
  * 抓取记录（去重依据）的读写口子（M6 专用，02 §3.1 DB-31）。
@@ -14,16 +14,25 @@ import java.util.Set;
 public interface GrabRecordStore {
 
     /**
-     * 取"这个保存目录的收件箱里已经抓过的附件"集合。
+     * 取"这个保存目录的收件箱里已经抓过的附件"：去重键 → 相对文件路径。
+     *
+     * <p>为什么返回值要带路径而不是光给键：记录只说明"曾经抓过"，文件可能已被用户删掉。
+     * 只有**文件仍在该路径上**才算真的抓过，否则用户清空目录后永远显示"全部跳过"、
+     * 目录里却一个文件都没有（2026-11-30 用户提出）。
      *
      * <p>{@code saveDir} 必须参与查询（03 §3.2 第 9 点）：去重按保存目录隔离，
      * 漏掉它会把旧目录的记录当成本目录已抓过，直接导致换目录后再也不下载。
      *
-     * @return 可直接用 {@link #keyOf(long, String)} 判存在性的集合
+     * @return 键可用 {@link #keyOf(long, String)} 生成；值为相对 {@code saveDir} 的路径
      */
-    Set<String> grabbedKeys(String saveDir, String folder);
+    Map<String, String> grabbedFiles(String saveDir, String folder);
 
-    /** 落盘成功后写一条记录。同一附件重复写会撞唯一索引（这是有意的兜底）。 */
+    /**
+     * 写一条记录；同一附件已存在则**覆盖**。
+     *
+     * <p>需要覆盖是因为"文件被删后重新抓"：同一 {@code (save_dir, folder, uid, attachment_id)}
+     * 会第二次写入，直接 insert 会撞唯一索引，让本来已经成功的下载被记成失败。
+     */
     void save(GrabRecord record);
 
     /**

@@ -1,9 +1,11 @@
 package com.invoice.grabber.service.orchestrator;
 
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.function.BooleanSupplier;
 
 import org.slf4j.Logger;
@@ -33,7 +35,9 @@ import com.invoice.grabber.service.save.FileSaver;
  * 串联逻辑可以在假 IMAP + 内存记录库上直接跑单测。
  *
  * <p><b>去重只在这一次</b>（02 §3.1 DB-31）：扫描产出清单后，用 {@code (save_dir, folder)}
- * 一次取回已抓集合，在内存里判；下载循环里不再碰数据库。
+ * 一次取回"记录 + 文件路径"，在内存里判；下载循环里不再碰数据库。
+ * 判"已抓过"要同时满足**有记录**且**文件还在盘上**——用户清空目录后必须能重新抓到，
+ * 只认记录会让界面永远显示"跳过 N / 成功 0"。
  *
  * <p><b>中止语义</b>（R22）：信号在每个阶段边界检查一次（预检后、连接后、扫描后、每个附件前），
  * 正在处理的不打断；未处理的既不写记录也不计失败。
@@ -119,13 +123,21 @@ public final class GrabRunner {
             List<PendingAttachment> pending = new ArrayList<>();
             int skip = 0;
             try {
-                Set<String> grabbed = store.grabbedKeys(saveDir, MailEndpoint.INBOX);
+                // 记录只说明"曾经抓过"：文件可能已被用户删掉，那种情况必须重抓，
+                // 否则目录被清空后每轮都是"跳过 N / 成功 0"，看着像程序坏了。
+                Map<String, String> grabbed = store.grabbedFiles(saveDir, MailEndpoint.INBOX);
+                Path root = Path.of(saveDir);
                 for (PendingAttachment item : scan.attachments()) {
-                    if (grabbed.contains(GrabRecordStore.keyOf(item.mailUid(), item.attachmentId()))) {
+                    String relative = grabbed.get(GrabRecordStore.keyOf(item.mailUid(), item.attachmentId()));
+                    if (relative != null && exists(root, relative)) {
                         skip++;
                         out.onLog("skip", "[跳过] " + displayName(item.fileName(), item.index())
                                 + " → 本地记录已存在");
                     } else {
+                        if (relative != null) {
+                            out.onLog("info", "[重抓] " + displayName(item.fileName(), item.index())
+                                    + " → 记录里记的是 " + relative + "，但文件已不在，重新下载");
+                        }
                         pending.add(item);
                     }
                 }
@@ -227,6 +239,25 @@ public final class GrabRunner {
 
     private static boolean isCancelled(BooleanSupplier cancelled) {
         return cancelled != null && cancelled.getAsBoolean();
+    }
+
+    /**
+     * 记录里那个相对路径，文件现在还在不在。
+     *
+     * <p>路径异常（空、绝对路径、跳出保存目录）一律当"不在"——宁可重下一份，
+     * 也不要因为记录里写了别的盘符就把附件永远判成已抓过。
+     */
+    private static boolean exists(Path root, String relative) {
+        if (relative == null || relative.isBlank()) {
+            return false;
+        }
+        try {
+            Path normalizedRoot = root.normalize();
+            Path file = normalizedRoot.resolve(relative).normalize();
+            return file.startsWith(normalizedRoot) && Files.isRegularFile(file);
+        } catch (InvalidPathException e) {
+            return false;
+        }
     }
 
     private static String displayName(String fileName, int index) {

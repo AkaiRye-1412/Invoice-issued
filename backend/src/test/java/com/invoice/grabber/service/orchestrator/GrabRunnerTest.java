@@ -12,7 +12,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.HashSet;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -109,10 +109,13 @@ class GrabRunnerTest {
     }
 
     @Test
-    @DisplayName("已有记录的附件计入跳过，且不会再取它的字节")
+    @DisplayName("已有记录且文件还在 → 计入跳过，且不会再取它的字节")
     void skipsAlreadyGrabbedAttachments() throws Exception {
         MemoryStore store = new MemoryStore();
         store.put(root.toString(), MailEndpoint.INBOX, 201L, "1:发票.pdf");
+        // 记录对应的文件必须真的存在，否则会按"文件已不在"重抓（见下一条用例）
+        Files.createDirectories(root.resolve("2026/11"));
+        Files.writeString(root.resolve("2026/11/发票.pdf"), "旧内容");
 
         GrabResult result = runner(okConnector(), store).run(settings(root.toString()), null, null);
 
@@ -121,9 +124,29 @@ class GrabRunnerTest {
         assertEquals(1, result.skip());
         assertEquals(2, result.total());
         assertEquals(2, result.processed());
-        assertFalse(Files.exists(root.resolve("2026/11/发票.pdf")));
+        assertEquals("旧内容", Files.readString(root.resolve("2026/11/发票.pdf")), "跳过的不该被覆盖");
         assertTrue(Files.exists(root.resolve("2026/11/statement.pdf")));
         assertFalse(server.hasCommandMatching("UID FETCH 201 "), "跳过项不该再取字节：" + server.commands());
+    }
+
+    @Test
+    @DisplayName("有记录但文件已被删 → 重新下载，并覆盖原记录")
+    void missingFileIsDownloadedAgain() throws Exception {
+        MemoryStore store = new MemoryStore();
+        store.put(root.toString(), MailEndpoint.INBOX, 201L, "1:发票.pdf");
+        // 只留记录、不建文件：模拟用户清空了保存目录
+        RecordingListener listener = new RecordingListener();
+
+        GrabResult result = runner(okConnector(), store).run(settings(root.toString()), null, listener);
+
+        assertEquals(RunOutcome.COMPLETED, result.outcome());
+        assertEquals(2, result.ok(), "两个附件都应重下");
+        assertEquals(0, result.skip(), "记录在但文件不在，不能算跳过");
+        assertArrayEquals(INVOICE, Files.readAllBytes(root.resolve("2026/11/发票.pdf")));
+        assertTrue(listener.logs.stream().anyMatch(t -> t.startsWith("[重抓]")), listener.logs.toString());
+
+        assertEquals(2, store.saved.size(), "重抓后记录被覆盖，不应撞唯一索引也不应多出一条");
+        assertEquals(1, store.countFor(201L, "1:发票.pdf"));
     }
 
     @Test
@@ -297,7 +320,7 @@ class GrabRunnerTest {
     void storeReadFailureAborts() {
         GrabRecordStore broken = new MemoryStore() {
             @Override
-            public Set<String> grabbedKeys(String saveDir, String folder) {
+            public Map<String, String> grabbedFiles(String saveDir, String folder) {
                 throw new IllegalStateException("database is locked");
             }
         };
@@ -400,18 +423,37 @@ class GrabRunnerTest {
 
     private static class MemoryStore implements GrabRecordStore {
 
-        private final Map<String, Set<String>> byScope = new HashMap<>();
+        /** 去重键 → 相对路径（与真实实现同语义：记录带路径，编排层再判文件在不在）。 */
+        private final Map<String, String> byScope = new HashMap<>();
         final List<GrabRecord> saved = new ArrayList<>();
         boolean failOnSave;
 
+        /** 直接塞一条"已抓过"的记录；路径按 03 §3.2 的 {@code 年/月/文件名} 约定生成。 */
         void put(String saveDir, String folder, long mailUid, String attachmentId) {
-            byScope.computeIfAbsent(scope(saveDir, folder), k -> new HashSet<>())
-                    .add(GrabRecordStore.keyOf(mailUid, attachmentId));
+            String fileName = attachmentId.substring(attachmentId.indexOf(':') + 1);
+            byScope.put(key(saveDir, folder, mailUid, attachmentId), "2026/11/" + fileName);
+        }
+
+        int countFor(long mailUid, String attachmentId) {
+            int count = 0;
+            for (GrabRecord r : saved) {
+                if (r.mailUid() == mailUid && r.attachmentId().equals(attachmentId)) {
+                    count++;
+                }
+            }
+            return count;
         }
 
         @Override
-        public Set<String> grabbedKeys(String saveDir, String folder) {
-            return new HashSet<>(byScope.getOrDefault(scope(saveDir, folder), Set.of()));
+        public Map<String, String> grabbedFiles(String saveDir, String folder) {
+            Map<String, String> files = new HashMap<>();
+            String prefix = scope(saveDir, folder);
+            byScope.forEach((k, v) -> {
+                if (k.startsWith(prefix)) {
+                    files.put(k.substring(prefix.length()), v);
+                }
+            });
+            return files;
         }
 
         @Override
@@ -419,12 +461,22 @@ class GrabRunnerTest {
             if (failOnSave) {
                 throw new IllegalStateException("模拟写库失败");
             }
+            // 覆盖语义：先移掉同键的旧记录，再追加（对应真实实现的 delete + insert）
+            saved.removeIf(r -> r.saveDir().equals(record.saveDir())
+                    && r.folder().equals(record.folder())
+                    && r.mailUid() == record.mailUid()
+                    && r.attachmentId().equals(record.attachmentId()));
             saved.add(record);
-            put(record.saveDir(), record.folder(), record.mailUid(), record.attachmentId());
+            byScope.put(key(record.saveDir(), record.folder(), record.mailUid(), record.attachmentId()),
+                    record.filePath());
+        }
+
+        private static String key(String saveDir, String folder, long mailUid, String attachmentId) {
+            return scope(saveDir, folder) + GrabRecordStore.keyOf(mailUid, attachmentId);
         }
 
         private static String scope(String saveDir, String folder) {
-            return saveDir + "|" + folder;
+            return saveDir + "|" + folder + "|";
         }
     }
 

@@ -1,8 +1,8 @@
 package com.invoice.grabber.service.orchestrator;
 
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,7 +15,7 @@ import com.invoice.grabber.mapper.GrabRecordMapper;
 /**
  * {@link GrabRecordStore} 的数据库实现（MyBatis-Plus）。
  *
- * <p>只做两件事：一次批量查去重集合、逐条插入成功记录。所有 SQL 都由 Wrapper 生成，
+ * <p>只做两件事：一次批量查"已抓过"的附件与其路径、逐条写入成功记录。所有 SQL 都由 Wrapper 生成，
  * 没有手写字符串——去重条件一旦写错（尤其是漏掉 {@code save_dir}）不会报错，
  * 只会安静地少下载一批，所以这里刻意让条件与唯一索引逐列对应。
  */
@@ -31,21 +31,22 @@ public class MybatisGrabRecordStore implements GrabRecordStore {
     }
 
     @Override
-    public Set<String> grabbedKeys(String saveDir, String folder) {
+    public Map<String, String> grabbedFiles(String saveDir, String folder) {
         List<GrabRecordEntity> rows = mapper.selectList(Wrappers.<GrabRecordEntity>lambdaQuery()
-                .select(GrabRecordEntity::getMailUid, GrabRecordEntity::getAttachmentId)
+                .select(GrabRecordEntity::getMailUid, GrabRecordEntity::getAttachmentId,
+                        GrabRecordEntity::getFilePath)
                 .eq(GrabRecordEntity::getSaveDir, saveDir)
                 .eq(GrabRecordEntity::getFolder, folder));
 
-        Set<String> keys = new HashSet<>(Math.max(16, rows.size() * 2));
+        Map<String, String> files = new HashMap<>(Math.max(16, rows.size() * 2));
         for (GrabRecordEntity row : rows) {
             if (row.getMailUid() == null || row.getAttachmentId() == null) {
                 continue;
             }
-            keys.add(GrabRecordStore.keyOf(row.getMailUid(), row.getAttachmentId()));
+            files.put(GrabRecordStore.keyOf(row.getMailUid(), row.getAttachmentId()), row.getFilePath());
         }
-        log.info("[去重] 目录 {} 的 {} 已有 {} 条记录", saveDir, folder, keys.size());
-        return keys;
+        log.info("[去重] 目录 {} 的 {} 已有 {} 条记录", saveDir, folder, files.size());
+        return files;
     }
 
     @Override
@@ -61,6 +62,14 @@ public class MybatisGrabRecordStore implements GrabRecordStore {
         entity.setSavedAt(record.savedAt());
         entity.setCreatedAt(record.savedAt());
         entity.setUpdatedAt(record.savedAt());
+
+        // 先删后插 = 覆盖（不手写 ON CONFLICT）：文件被删后重新抓会第二次写同一个键，
+        // 直接 insert 会撞 uk_grab_mail_attach，把成功的下载记成失败。
+        mapper.delete(Wrappers.<GrabRecordEntity>lambdaQuery()
+                .eq(GrabRecordEntity::getSaveDir, record.saveDir())
+                .eq(GrabRecordEntity::getFolder, record.folder())
+                .eq(GrabRecordEntity::getMailUid, record.mailUid())
+                .eq(GrabRecordEntity::getAttachmentId, record.attachmentId()));
         mapper.insert(entity);
     }
 }

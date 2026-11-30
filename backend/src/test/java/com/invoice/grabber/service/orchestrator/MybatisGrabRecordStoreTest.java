@@ -2,14 +2,14 @@ package com.invoice.grabber.service.orchestrator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
-import java.util.Set;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
@@ -18,7 +18,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.dao.DataAccessException;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -75,25 +74,28 @@ class MybatisGrabRecordStoreTest {
         String dir = BASE.resolve("invoices").toString();
         store.save(record(dir, "INBOX", 100L, "1:发票.pdf"));
 
-        Set<String> sameScope = store.grabbedKeys(dir, "INBOX");
-        assertTrue(sameScope.contains(GrabRecordStore.keyOf(100L, "1:发票.pdf")));
+        Map<String, String> sameScope = store.grabbedFiles(dir, "INBOX");
+        assertEquals("2026/11/a.pdf", sameScope.get(GrabRecordStore.keyOf(100L, "1:发票.pdf")),
+                "记录要带出相对路径，编排层靠它判断文件还在不在");
 
-        assertFalse(store.grabbedKeys(BASE.resolve("other").toString(), "INBOX")
-                .contains(GrabRecordStore.keyOf(100L, "1:发票.pdf")), "换目录后应视为未抓过");
-        assertFalse(store.grabbedKeys(dir, "Sent")
-                .contains(GrabRecordStore.keyOf(100L, "1:发票.pdf")), "别的文件夹不算已抓过");
+        assertFalse(store.grabbedFiles(BASE.resolve("other").toString(), "INBOX")
+                .containsKey(GrabRecordStore.keyOf(100L, "1:发票.pdf")), "换目录后应视为未抓过");
+        assertFalse(store.grabbedFiles(dir, "Sent")
+                .containsKey(GrabRecordStore.keyOf(100L, "1:发票.pdf")), "别的文件夹不算已抓过");
     }
 
     @Test
-    @DisplayName("同一附件重复写入被唯一索引拦下")
-    void duplicateRecordIsRejected() {
+    @DisplayName("同一附件再次写入是覆盖，不是报错（文件被删后重抓会走到这里）")
+    void savingSameAttachmentOverwrites() {
         String dir = BASE.resolve("dup").toString();
-        store.save(record(dir, "INBOX", 200L, "1:a.pdf"));
+        store.save(new GrabRecord(dir, "INBOX", 200L, "1:a.pdf", "a.pdf", "2026/11/a.pdf", 12L, 1L));
+        store.save(new GrabRecord(dir, "INBOX", 200L, "1:a.pdf", "a.pdf", "2026/11/a.pdf", 34L, 2L));
 
-        // xerial 驱动不把 SQLITE_CONSTRAINT 映射成 DuplicateKeyException，统一落在 DataAccessException
-        DataAccessException error = assertThrows(DataAccessException.class,
-                () -> store.save(record(dir, "INBOX", 200L, "1:a.pdf")));
-        assertTrue(error.getMessage().contains("UNIQUE constraint failed"), error.getMessage());
+        List<GrabRecordEntity> rows = mapper.selectList(Wrappers.<GrabRecordEntity>lambdaQuery()
+                .eq(GrabRecordEntity::getSaveDir, dir));
+        assertEquals(1, rows.size(), "同一键只应有 1 行");
+        assertEquals(34L, rows.get(0).getFileSize());
+        assertEquals(2L, rows.get(0).getSavedAt(), "重新抓之后时间戳应更新");
     }
 
     @Test
