@@ -12,6 +12,9 @@ desktop/dist/
 desktop/app/
 desktop/out/
 desktop/release/
+desktop/release*/
+# 打包中间产物：jlink 运行时 + 拷贝进来的 jar/前端，由 scripts/pack.ps1 生成
+desktop/pack/
 
 # 工具与系统
 .idea/

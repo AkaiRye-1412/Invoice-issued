@@ -7,11 +7,59 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "npm run build && electron .",
-    "dev": "npm run build && node scripts/dev.js"
+    "dev": "npm run build && node scripts/dev.js",
+    "dist": "npm run build && electron-builder --win nsis"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
     "electron": "^32.2.5",
+    "electron-builder": "^26.18.0",
     "typescript": "~5.6.3"
+  },
+  "build": {
+    "appId": "com.invoicegrabber.desktop",
+    "productName": "发票抓取",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "pack/backend",
+        "to": "backend"
+      },
+      {
+        "from": "pack/runtime",
+        "to": "runtime"
+      },
+      {
+        "from": "pack/frontend",
+        "to": "frontend"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "invoice-grabber-${version}-setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "发票抓取",
+      "deleteAppDataOnUninstall": false
+    },
+    "asar": true
   }
 }

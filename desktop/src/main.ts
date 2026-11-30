@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { appendFileSync, mkdirSync } from 'node:fs'
 import http from 'node:http'
 import { createServer } from 'node:net'
 import path from 'node:path'
 
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron'
 
 /**
  * Electron 主进程（M0 骨架）。
@@ -26,6 +27,23 @@ let quitting = false
 
 function projectRoot(): string {
   return isDev ? path.resolve(__dirname, '..', '..') : path.dirname(app.getPath('exe'))
+}
+
+/**
+ * 主进程启动日志。
+ *
+ * <p>Windows 的 GUI 进程没有控制台，打包版的 console 输出直接丢失——后端起不来时
+ * 只能看到一句「启动失败」，没有路径、没有错误码。这里把 spawn 参数、后端 stdout/stderr
+ * 都落到 `%APPDATA%\发票抓取\logs\desktop.log`，出问题让用户把这个文件发过来即可。
+ */
+function trace(message: string): void {
+  try {
+    const dir = path.join(app.getPath('userData'), 'logs')
+    mkdirSync(dir, { recursive: true })
+    appendFileSync(path.join(dir, 'desktop.log'), `${new Date().toISOString()} ${message}\n`)
+  } catch {
+    // 日志本身失败就算了，不能因为写不了日志把启动搞崩
+  }
 }
 
 function jarPath(): string {
@@ -90,19 +108,45 @@ async function waitForBackend(): Promise<void> {
   throw new Error('后端启动失败（30 秒内未就绪）')
 }
 
+let spawnFailed = false
+
 function startBackend(): void {
-  const args = ['-jar', jarPath(), `--server.port=${backendPort}`]
-  backend = spawn(javaBinary(), args, {
+  const java = javaBinary()
+  const jar = jarPath()
+  const args = ['-jar', jar, `--server.port=${backendPort}`]
+  trace(`[spawn] ${java} ${args.join(' ')} (cwd=${projectRoot()})`)
+
+  backend = spawn(java, args, {
     cwd: projectRoot(),
     windowsHide: true,
     env: { ...process.env, APP_TOKEN: appToken, APP_BASE_DIR: projectRoot() }
   })
-  backend.stdout?.on('data', (data: Buffer) => process.stdout.write(`[backend] ${data}`))
-  backend.stderr?.on('data', (data: Buffer) => process.stderr.write(`[backend:err] ${data}`))
+  backend.stdout?.on('data', (data: Buffer) => {
+    process.stdout.write(`[backend] ${data}`)
+    trace(`[backend] ${String(data).trimEnd()}`)
+  })
+  backend.stderr?.on('data', (data: Buffer) => {
+    process.stderr.write(`[backend:err] ${data}`)
+    trace(`[backend:err] ${String(data).trimEnd()}`)
+  })
+  backend.on('error', (error: Error) => {
+    // 找不到 java.exe 时只会触发 error、不触发 exit；不接住的话后端静默不启动，
+    // 最终表现为「等了 30 秒说后端启动失败」，看不出真正原因
+    spawnFailed = true
+    trace(`[spawn-error] ${error.message}`)
+    backend = null
+    dialog.showErrorBox(
+      '无法启动后端进程',
+      `${error.message}\n\n安装目录可能不完整：需要 resources\\runtime\\bin\\java.exe ` +
+        `与 resources\\backend\\invoice-grabber-0.1.0.jar。`
+    )
+  })
   backend.on('exit', (code) => {
     backend = null
+    if (spawnFailed) return
+    trace(`[exit] code=${code}`)
     if (code !== 0 && !quitting) {
-      dialog.showErrorBox('后端进程已退出', `退出码 ${code}，请查看 logs/ 下的日志。`)
+      dialog.showErrorBox('后端进程已退出', `退出码 ${code}，请查看日志：\n${path.join(app.getPath('userData'), 'logs')}`)
     }
   })
 }
@@ -189,15 +233,22 @@ ipcMain.handle('pick-folder', async () => {
 ipcMain.handle('get-app-token', () => appToken)
 
 app.whenReady().then(async () => {
+  // 生产环境去掉默认的 File/Edit/View/Window/Help 菜单：这是单窗口工具，
+  // 菜单里全是开发者项（Reload、Toggle DevTools），留着只会让人误点
+  if (!isDev) Menu.setApplicationMenu(null)
+
   try {
     backendPort = await findFreePort()
     startBackend()
     await waitForBackend()
+    trace(`[ready] port=${backendPort}`)
     console.log(`[main] 后端就绪：http://127.0.0.1:${backendPort}`)
     startStatePolling()
     createWindow()
   } catch (error) {
-    dialog.showErrorBox('启动失败', error instanceof Error ? error.message : String(error))
+    const message = error instanceof Error ? error.message : String(error)
+    trace(`[fatal] ${message}`)
+    dialog.showErrorBox('启动失败', `${message}\n\n日志：${path.join(app.getPath('userData'), 'logs')}`)
     app.quit()
   }
 
