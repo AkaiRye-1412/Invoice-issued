@@ -36,6 +36,7 @@ import com.invoice.grabber.infra.mail.MailEndpoint;
 import com.invoice.grabber.infra.mail.MailErrors;
 import com.invoice.grabber.service.config.GrabSettings;
 import com.invoice.grabber.service.filter.FilterCriteria;
+import com.invoice.grabber.service.parse.StubParsers;
 
 import jakarta.mail.Folder;
 import jakarta.mail.Session;
@@ -86,12 +87,13 @@ class GrabRunnerTest {
         assertEquals(RunOutcome.COMPLETED, result.outcome());
         assertEquals(2, result.ok());
         assertEquals(0, result.fail());
-        assertEquals(0, result.skip());
-        assertEquals(2, result.total());
-        assertEquals(2, result.processed());
+        assertEquals(1, result.skip(), "第二封的 zip 解不出 PDF，计入跳过");
+        assertEquals(3, result.total());
+        assertEquals(3, result.processed());
 
-        assertArrayEquals(INVOICE, Files.readAllBytes(root.resolve("2026/11/发票.pdf")));
-        assertArrayEquals(STATEMENT, Files.readAllBytes(root.resolve("2026/11/statement.pdf")));
+        // 落盘名按「关键词-接收日期」：两封邮件主题都含「发票」，日期取 INTERNALDATE
+        assertArrayEquals(INVOICE, readNamed(root, "油票-", INVOICE));
+        assertArrayEquals(STATEMENT, readNamed(root, "油票-", STATEMENT));
 
         assertEquals(2, store.saved.size());
         GrabRecord first = store.saved.get(0);
@@ -99,33 +101,33 @@ class GrabRunnerTest {
         assertEquals(MailEndpoint.INBOX, first.folder());
         assertEquals(201L, first.mailUid());
         assertEquals("1:发票.pdf", first.attachmentId());
-        assertEquals("发票.pdf", first.fileName());
-        assertEquals("2026/11/发票.pdf", first.filePath());
+        assertTrue(first.fileName().startsWith("油票-"));
+        assertTrue(first.filePath().startsWith("油票-"));
         assertTrue(first.fileSize() > 0);
 
         assertEquals(List.of("PRECHECK", "CONNECTING", "SCANNING", "DOWNLOADING"), listener.stages);
         GrabCounters last = listener.counters.get(listener.counters.size() - 1);
-        assertEquals(new GrabCounters(2, 2, 2, 0, 0), last);
+        assertEquals(new GrabCounters(3, 3, 2, 0, 1), last, "zip 解不出 PDF，计入跳过");
     }
 
     @Test
     @DisplayName("已有记录且文件还在 → 计入跳过，且不会再取它的字节")
     void skipsAlreadyGrabbedAttachments() throws Exception {
         MemoryStore store = new MemoryStore();
-        store.put(root.toString(), MailEndpoint.INBOX, 201L, "1:发票.pdf");
+        store.put(root.toString(), MailEndpoint.INBOX, 201L, "1:发票.pdf", "油票-100.00-2026-11-10.pdf");
         // 记录对应的文件必须真的存在，否则会按"文件已不在"重抓（见下一条用例）
-        Files.createDirectories(root.resolve("2026/11"));
-        Files.writeString(root.resolve("2026/11/发票.pdf"), "旧内容");
+        Files.createDirectories(root);
+        Files.writeString(root.resolve("油票-100.00-2026-11-10.pdf"), "旧内容");
 
         GrabResult result = runner(okConnector(), store).run(settings(root.toString()), null, null);
 
         assertEquals(RunOutcome.COMPLETED, result.outcome());
         assertEquals(1, result.ok());
-        assertEquals(1, result.skip());
-        assertEquals(2, result.total());
-        assertEquals(2, result.processed());
-        assertEquals("旧内容", Files.readString(root.resolve("2026/11/发票.pdf")), "跳过的不该被覆盖");
-        assertTrue(Files.exists(root.resolve("2026/11/statement.pdf")));
+        assertEquals(2, result.skip(), "一条已有记录 + 一个解不出 PDF 的 zip");
+        assertEquals(3, result.total());
+        assertEquals(3, result.processed());
+        assertEquals("旧内容", readStringNamed(root, "油票-"), "跳过的不该被覆盖");
+        assertTrue(existsNamed(root, "油票-", 2));
         assertFalse(server.hasCommandMatching("UID FETCH 201 "), "跳过项不该再取字节：" + server.commands());
     }
 
@@ -140,9 +142,10 @@ class GrabRunnerTest {
         GrabResult result = runner(okConnector(), store).run(settings(root.toString()), null, listener);
 
         assertEquals(RunOutcome.COMPLETED, result.outcome());
-        assertEquals(2, result.ok(), "两个附件都应重下");
-        assertEquals(0, result.skip(), "记录在但文件不在，不能算跳过");
-        assertArrayEquals(INVOICE, Files.readAllBytes(root.resolve("2026/11/发票.pdf")));
+        assertEquals(2, result.ok(), "两个 PDF 都应重下");
+        assertEquals(0, result.fail());
+        assertEquals(1, result.skip(), "唯一一条 skip 来自那个假 zip（包内没 PDF），不是记录跳过");
+        assertArrayEquals(INVOICE, readNamed(root, "油票-", INVOICE));
         assertTrue(listener.logs.stream().anyMatch(t -> t.startsWith("[重抓]")), listener.logs.toString());
 
         assertEquals(2, store.saved.size(), "重抓后记录被覆盖，不应撞唯一索引也不应多出一条");
@@ -166,9 +169,8 @@ class GrabRunnerTest {
         assertEquals(2, result.total());
         assertEquals(2, result.processed());
 
-        try (var files = Files.list(root.resolve("2026/11"))) {
-            assertEquals(List.of("发票.pdf"), files.map(p -> p.getFileName().toString()).sorted().toList(),
-                    "不该出现 发票(1).pdf");
+        try (var files = Files.list(root)) {
+            assertEquals(1, files.count(), "不该出现第二个文件");
         }
         assertEquals(2, store.saved.size(), "重复的那条也要写记录，否则下轮又下一遍");
         assertTrue(listener.logs.stream().anyMatch(t -> t.startsWith("[跳过]") && t.contains("内容重复")),
@@ -178,7 +180,7 @@ class GrabRunnerTest {
     @Test
     @DisplayName("同名但内容不同（大小不同）仍然各存一份")
     void sameNameDifferentContentIsKeptSeparately() throws Exception {
-        // 名字相同、字节数不同：不是同一份内容，必须各存一份（发票(1).pdf）
+        // 同一关键词同一天、字节数不同：不是同一份内容，必须各存一份（带序号）
         server.setMessages(List.of(invoiceMail(201L, INVOICE),
                 invoiceMail(204L, "%PDF-1.7 another invoice".getBytes(StandardCharsets.UTF_8))));
 
@@ -187,8 +189,8 @@ class GrabRunnerTest {
 
         assertEquals(2, result.ok());
         assertEquals(0, result.skip());
-        assertTrue(Files.exists(root.resolve("2026/11/发票.pdf")));
-        assertTrue(Files.exists(root.resolve("2026/11/发票(1).pdf")));
+        assertTrue(existsNamed(root, "油票-"));
+        assertTrue(existsNamed(root, "油票-", 2));
     }
 
     @Test
@@ -219,7 +221,7 @@ class GrabRunnerTest {
         };
         String missing = root.resolve("not-exists").toString();
 
-        GrabResult result = new GrabRunner(connector, new MemoryStore()).run(settings(missing), null, null);
+        GrabResult result = new GrabRunner(connector, new MemoryStore(), StubParsers.hit()).run(settings(missing), null, null);
 
         assertEquals(RunOutcome.PRECHECK_FAIL, result.outcome());
         assertEquals(0, connects.get());
@@ -243,7 +245,7 @@ class GrabRunnerTest {
             throw MailErrors.unreachable(new IOException("boom"));
         };
 
-        GrabResult result = new GrabRunner(connector, new MemoryStore()).run(settings(root.toString()), null, null);
+        GrabResult result = new GrabRunner(connector, new MemoryStore(), StubParsers.hit()).run(settings(root.toString()), null, null);
 
         assertEquals(RunOutcome.DISCONNECTED, result.outcome());
         assertEquals(0, result.ok());
@@ -291,10 +293,10 @@ class GrabRunnerTest {
         assertEquals(RunOutcome.USER_STOPPED, result.outcome());
         assertEquals(1, result.ok());
         assertEquals(0, result.fail());
-        assertEquals(2, result.total());
+        assertEquals(3, result.total());
         assertEquals(1, result.processed());
-        assertTrue(Files.exists(root.resolve("2026/11/发票.pdf")));
-        assertFalse(Files.exists(root.resolve("2026/11/statement.pdf")));
+        assertTrue(existsNamed(root, "油票-"));
+        assertFalse(existsNamed(root, "油票-", 2));
     }
 
     // ------------------------------------------------------------- 降级
@@ -339,7 +341,45 @@ class GrabRunnerTest {
     }
 
     private GrabRunner runner(MailConnector connector, GrabRecordStore store) {
-        return new GrabRunner(connector, store);
+        return new GrabRunner(connector, store, StubParsers.hit());
+    }
+
+    /** 按前缀找文件并读取字节（新命名里金额随内容哈希，故不写死金额）。 */
+    private static byte[] readNamed(Path dir, String prefix, byte[] expected) throws IOException {
+        try (var files = Files.list(dir)) {
+            for (Path f : files.toList()) {
+                byte[] bytes = Files.readAllBytes(f);
+                if (f.getFileName().toString().startsWith(prefix) && java.util.Arrays.equals(bytes, expected)) {
+                    return bytes;
+                }
+            }
+        }
+        throw new AssertionError("未找到前缀为 " + prefix + " 且内容匹配的文件");
+    }
+
+    private static String readStringNamed(Path dir, String prefix) throws IOException {
+        try (var files = Files.list(dir)) {
+            for (Path f : files.toList()) {
+                if (f.getFileName().toString().startsWith(prefix)) {
+                    return Files.readString(f);
+                }
+            }
+        }
+        throw new AssertionError("未找到前缀为 " + prefix + " 的文件");
+    }
+
+    private static boolean existsNamed(Path dir, String prefix) throws IOException {
+        return countNamed(dir, prefix) >= 1;
+    }
+
+    private static boolean existsNamed(Path dir, String prefix, int atLeast) throws IOException {
+        return countNamed(dir, prefix) >= atLeast;
+    }
+
+    private static long countNamed(Path dir, String prefix) throws IOException {
+        try (var files = Files.list(dir)) {
+            return files.filter(p -> p.getFileName().toString().startsWith(prefix)).count();
+        }
     }
 
     private static MailCredentials credentials() {
@@ -428,10 +468,15 @@ class GrabRunnerTest {
         final List<GrabRecord> saved = new ArrayList<>();
         boolean failOnSave;
 
-        /** 直接塞一条"已抓过"的记录；路径按 03 §3.2 的 {@code 年/月/文件名} 约定生成。 */
+        /** 直接塞一条"已抓过"的记录；路径为相对根目录的文件名。 */
         void put(String saveDir, String folder, long mailUid, String attachmentId) {
             String fileName = attachmentId.substring(attachmentId.indexOf(':') + 1);
-            byScope.put(key(saveDir, folder, mailUid, attachmentId), "2026/11/" + fileName);
+            put(saveDir, folder, mailUid, attachmentId, fileName);
+        }
+
+        /** 指定记录里的相对路径（新命名规则下落盘名不再是原附件名）。 */
+        void put(String saveDir, String folder, long mailUid, String attachmentId, String relativePath) {
+            byScope.put(key(saveDir, folder, mailUid, attachmentId), relativePath);
         }
 
         int countFor(long mailUid, String attachmentId) {
@@ -454,6 +499,18 @@ class GrabRunnerTest {
                 }
             });
             return files;
+        }
+
+        @Override
+        public Map<String, String> grabbedInvoiceNos(String saveDir, String folder) {
+            Map<String, String> numbers = new HashMap<>();
+            for (GrabRecord r : saved) {
+                if (r.saveDir().equals(saveDir) && r.folder().equals(folder)
+                        && r.invoiceNo() != null && !r.invoiceNo().isBlank()) {
+                    numbers.put(r.invoiceNo().trim(), r.filePath());
+                }
+            }
+            return numbers;
         }
 
         @Override

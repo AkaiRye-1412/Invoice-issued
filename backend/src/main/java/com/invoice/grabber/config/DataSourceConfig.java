@@ -1,6 +1,10 @@
 package com.invoice.grabber.config;
 
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 
 import javax.sql.DataSource;
 
@@ -56,7 +60,37 @@ public class DataSourceConfig {
             populator.setSqlScriptEncoding("UTF-8");
             populator.setContinueOnError(false);
             populator.execute(dataSource);
+            migrateInvoiceNo(dataSource);
             log.info("schema.sql 执行完成（幂等）");
         };
+    }
+
+    /**
+     * v2 迁移：老库里 {@code grab_record} 没有 {@code invoice_no} 列。
+     *
+     * <p>{@code CREATE TABLE IF NOT EXISTS} 对已存在的表不会补列，唯一索引也会因缺列而建失败，
+     * 所以这里显式检查并 {@code ALTER TABLE ADD COLUMN}。SQLite 的 ADD COLUMN 是幂等安全的
+     * 前提是"先判断有没有"，故先读 {@code PRAGMA table_info}。
+     */
+    private static void migrateInvoiceNo(DataSource dataSource) {
+        try (Connection conn = dataSource.getConnection();
+             Statement st = conn.createStatement()) {
+            boolean hasColumn = false;
+            try (ResultSet rs = st.executeQuery("PRAGMA table_info(grab_record)")) {
+                while (rs.next()) {
+                    if ("invoice_no".equalsIgnoreCase(rs.getString("name"))) {
+                        hasColumn = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasColumn) {
+                st.execute("ALTER TABLE grab_record ADD COLUMN invoice_no TEXT");
+                log.info("已为 grab_record 增加 invoice_no 列（v2 迁移）");
+            }
+            st.execute("CREATE INDEX IF NOT EXISTS idx_grab_invoice_no ON grab_record (save_dir, invoice_no)");
+        } catch (SQLException e) {
+            throw new IllegalStateException("数据库迁移失败（invoice_no）：" + e.getMessage(), e);
+        }
     }
 }

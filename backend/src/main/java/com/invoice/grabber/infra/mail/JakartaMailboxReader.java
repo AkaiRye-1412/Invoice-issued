@@ -55,14 +55,20 @@ public final class JakartaMailboxReader implements MailboxReader {
 
     private final MailConnection connection;
     private final ZoneId zone;
+    private final MailBodyReader bodyReader;
 
     public JakartaMailboxReader(MailConnection connection) {
         this(connection, ZoneId.systemDefault());
     }
 
     JakartaMailboxReader(MailConnection connection, ZoneId zone) {
+        this(connection, zone, new MailBodyReader(connection));
+    }
+
+    JakartaMailboxReader(MailConnection connection, ZoneId zone, MailBodyReader bodyReader) {
         this.connection = connection;
         this.zone = zone;
+        this.bodyReader = bodyReader;
     }
 
     @Override
@@ -96,11 +102,35 @@ public final class JakartaMailboxReader implements MailboxReader {
                     scanned.accept(done);
                 }
             }
+            // 按需补读正文：只有"没有任何附件"的邮件才读。这类邮件无 PDF 可解析，
+            // 正文可能是"靠下载链接给的发票"（2026-12-01 需求）。有附件的邮件跳过，
+            // 避免为每封发票多拉一次 BODY，控制全量扫描的开销。
+            for (int i = 0; i < messages.size(); i++) {
+                if (cancelled != null && cancelled.getAsBoolean()) {
+                    return new HeaderScan(messages, done, true);
+                }
+                MailMessage m = messages.get(i);
+                if (!hasPdfAttachment(m)) {
+                    messages.set(i, m.withBody(bodyReader.read(m.uid())));
+                }
+            }
             return new HeaderScan(messages, done, false);
         } catch (MessagingException e) {
             // 扫描阶段的异常一律是连接级失效（3002），不冒充 3001（04 §2.3）
             throw MailErrors.translate(e, false);
         }
+    }
+
+    /** 附件里是否有 PDF（按文件名后缀或 contentType 判定，与 PdfDetector 口径一致）。 */
+    private static boolean hasPdfAttachment(MailMessage message) {
+        for (com.invoice.grabber.infra.mail.MailAttachment a : message.attachments()) {
+            String name = a.fileName() == null ? "" : a.fileName().toLowerCase(Locale.ROOT);
+            String type = a.contentType() == null ? "" : a.contentType().toLowerCase(Locale.ROOT);
+            if (name.endsWith(".pdf") || type.contains("pdf")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------- 候选集合

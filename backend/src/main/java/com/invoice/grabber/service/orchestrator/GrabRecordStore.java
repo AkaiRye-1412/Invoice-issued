@@ -28,6 +28,16 @@ public interface GrabRecordStore {
     Map<String, String> grabbedFiles(String saveDir, String folder);
 
     /**
+     * 取"这个保存目录已抓过的发票号码"（2026-12-01 用户新规则：不同邮件同一号码只留一份）。
+     *
+     * <p>与 {@link #grabbedFiles} 分开一个方法，是为了让编排层能只在需要时多查一次；
+     * 号码为空的旧记录不计入。
+     *
+     * @return 发票号码 → 相对文件路径；文件已被用户删掉的号码也返回（由调用方结合磁盘判断）
+     */
+    Map<String, String> grabbedInvoiceNos(String saveDir, String folder);
+
+    /**
      * 写一条记录；同一附件已存在则**覆盖**。
      *
      * <p>需要覆盖是因为"文件被删后重新抓"：同一 {@code (save_dir, folder, uid, attachment_id)}

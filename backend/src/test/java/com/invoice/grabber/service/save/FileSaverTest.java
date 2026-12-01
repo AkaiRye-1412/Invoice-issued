@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * 落盘行为：目录按到达时间分、同名不加覆盖、失败不留半截文件。
+ * 落盘行为：直接保存到配置目录、同名不覆盖、失败不留半截文件。
  */
 class FileSaverTest {
 
@@ -36,16 +36,16 @@ class FileSaverTest {
     }
 
     @Test
-    @DisplayName("按到达时间落到 年/月 目录，内容是写进去的那份字节")
-    void savesIntoYearMonthFolder() throws Exception {
+    @DisplayName("直接保存到配置根目录，内容是写进去的那份字节")
+    void savesIntoRootFolder() throws Exception {
         byte[] pdf = "%PDF-1.7 hello".getBytes(StandardCharsets.UTF_8);
 
         SavedFile saved = new FileSaver().save(root, NOV_10, "发票.pdf", 1, new ByteArrayInputStream(pdf));
 
-        assertEquals("2026/11/发票.pdf", saved.relativePath());
+        assertEquals("发票.pdf", saved.relativePath());
         assertEquals("发票.pdf", saved.fileName());
         assertEquals(pdf.length, saved.size());
-        assertTrue(Files.exists(root.resolve("2026/11/发票.pdf")));
+        assertTrue(Files.exists(root.resolve("发票.pdf")));
         assertArrayEquals(pdf, Files.readAllBytes(saved.path()));
     }
 
@@ -59,11 +59,11 @@ class FileSaverTest {
         SaveOutcome second = saver.saveOrReuse(root, NOV_10, "发票.pdf", 1, new ByteArrayInputStream(pdf));
 
         assertFalse(first.duplicate());
-        assertEquals("2026/11/发票.pdf", first.file().relativePath());
+        assertEquals("发票.pdf", first.file().relativePath());
 
         assertTrue(second.duplicate(), "同名同大小应判为重复");
-        assertEquals("2026/11/发票.pdf", second.file().relativePath(), "复用原文件，而不是 发票(1).pdf");
-        try (var files = Files.list(root.resolve("2026/11"))) {
+        assertEquals("发票.pdf", second.file().relativePath(), "复用原文件，而不是 发票(1).pdf");
+        try (var files = Files.list(root)) {
             assertEquals(List.of("发票.pdf"), files.map(p -> p.getFileName().toString()).sorted().toList());
         }
     }
@@ -88,7 +88,7 @@ class FileSaverTest {
 
         saver.saveOrReuse(root, NOV_10, "发票.pdf", 1, bytes("A"));
 
-        try (var files = Files.list(root.resolve("2026/11"))) {
+        try (var files = Files.list(root)) {
             assertTrue(files.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")),
                     "临时文件必须清干净");
         }
@@ -111,7 +111,7 @@ class FileSaverTest {
     @Test
     @DisplayName("目录里已有的同名文件也算占用（含库里无记录的历史文件）")
     void existingFileOnDiskGetsSequence() throws Exception {
-        Path dir = root.resolve("2026/11");
+        Path dir = root;
         Files.createDirectories(dir);
         Files.writeString(dir.resolve("发票.pdf"), "旧文件");
 
@@ -139,7 +139,7 @@ class FileSaverTest {
         assertThrows(IOException.class,
                 () -> new FileSaver().save(root, NOV_10, "发票.pdf", 1, broken));
 
-        Path dir = root.resolve("2026/11");
+        Path dir = root;
         if (Files.exists(dir)) {
             try (var files = Files.list(dir)) {
                 assertEquals(List.of(), files.toList(), "目录里不该残留任何文件");
@@ -150,7 +150,7 @@ class FileSaverTest {
     @Test
     @DisplayName("上一轮残留的临时文件会被清掉，但新写的不会被动")
     void cleansStaleTempFiles() throws Exception {
-        Path dir = root.resolve("2026/11");
+        Path dir = root;
         Files.createDirectories(dir);
         Path stale = dir.resolve(".invoice-grab-old.tmp");
         Files.writeString(stale, "半截内容");

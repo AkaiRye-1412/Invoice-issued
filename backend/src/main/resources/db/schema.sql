@@ -36,12 +36,17 @@ CREATE TABLE IF NOT EXISTS grab_record (
     mail_uid       INTEGER NOT NULL,                        -- IMAP UID（文件夹内唯一）
     attachment_id  TEXT    NOT NULL,                        -- "附件序号:原文件名"
     file_name      TEXT    NOT NULL,                        -- 实际落盘文件名（含重名序号）
-    file_path      TEXT    NOT NULL,                        -- 相对保存根目录的路径，如 2026/11/发票.pdf
+    file_path      TEXT    NOT NULL,                        -- 相对保存根目录的路径，现在是文件名，如 发票.pdf
     file_size      INTEGER NOT NULL DEFAULT 0,              -- 字节数
     saved_at       INTEGER NOT NULL,                        -- 落盘时间（毫秒）
+    invoice_no     TEXT,                                    -- 发票号码：跨邮件去重键（v2，可空）
     created_at     INTEGER NOT NULL,
     updated_at     INTEGER NOT NULL
 );
+
+-- 注意：invoice_no 的索引不在这里建。老库的 grab_record 没有这一列，
+-- schema.sql 先于列迁移执行，直接建索引会报 "no such column"。
+-- 索引统一在 DataSourceConfig.migrateInvoiceNo() 里（先补列，再建索引）。
 
 -- -------------------------------------------------------------
 -- 唯一索引：防止同一附件重复入库（R10 去重 / R25 按附件去重）

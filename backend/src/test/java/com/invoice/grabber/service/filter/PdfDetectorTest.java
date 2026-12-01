@@ -46,4 +46,17 @@ class PdfDetectorTest {
         assertFalse(PdfDetector.isPdf(null, null));
         assertFalse(PdfDetector.isPdf("", ""));
     }
+
+    @Test
+    @DisplayName("压缩包附件：扩展名优先，MIME 兜底 octet-stream 不算(dev-票根zip)")
+    void zipDetection() {
+        assertTrue(PdfDetector.isZip("苏E26L2A_20260904113101.zip", null));
+        assertTrue(PdfDetector.isZip("A.ZIP", "application/octet-stream"), "QQ 常把 zip 标成 octet-stream");
+        assertTrue(PdfDetector.isZip(null, "application/zip"));
+        assertTrue(PdfDetector.isZip(null, "application/x-zip-compressed"));
+        assertTrue(PdfDetector.isZip(null, "application/zip; name=a.zip"));
+        assertFalse(PdfDetector.isZip("invoice.pdf", "application/pdf"));
+        assertFalse(PdfDetector.isZip(null, "application/octet-stream"), "octet-stream 太宽，不能当 zip 依据");
+        assertFalse(PdfDetector.isZip(null, null));
+    }
 }

@@ -27,12 +27,15 @@ public final class MailFilter {
 
     private final List<String> senders;
     private final List<String> keywords;
+    /** 与 keywords 一一对应，保留配置原样，供命名用。 */
+    private final List<String> keywordSource;
     private final Long from;
     private final Long to;
 
     public MailFilter(FilterCriteria criteria) {
         FilterCriteria c = criteria == null ? FilterCriteria.all() : criteria;
         this.senders = c.senders().stream().map(s -> s.toLowerCase(Locale.ROOT)).toList();
+        this.keywordSource = c.keywords();
         this.keywords = c.keywords().stream().map(s -> s.toLowerCase(Locale.ROOT)).toList();
         this.from = c.from();
         this.to = c.to();
@@ -40,6 +43,34 @@ public final class MailFilter {
 
     public boolean matches(MailMessage message) {
         return senderMatches(message) && keywordMatches(message) && dateMatches(message);
+    }
+
+    /**
+     * 主题命中的第一个关键词（按配置顺序，返回**原样**，不去小写），没有则返回 {@code null}。
+     *
+     * <p>供落盘命名用：{@code 关键词-日期.pdf}。与 {@link #keywordMatches(MailMessage)} 同源，
+     * 保证「用它命名的邮件」一定是通过筛选的邮件；不会匹配到没通过筛选的词。
+     */
+    public String matchedKeyword(MailMessage message) {
+        if (keywords.isEmpty()) {
+            return null;
+        }
+        String subject = message.subject();
+        if (subject == null || subject.isEmpty()) {
+            return null;
+        }
+        String lower = subject.toLowerCase(Locale.ROOT);
+        for (int i = 0; i < keywords.size(); i++) {
+            if (lower.contains(keywords.get(i))) {
+                // keywords 已转小写，原始大小写（含中文原样）取配置的第 i 项
+                return originalKeyword(i);
+            }
+        }
+        return null;
+    }
+
+    private String originalKeyword(int index) {
+        return keywordSource.get(index);
     }
 
     private boolean senderMatches(MailMessage message) {
@@ -83,10 +114,17 @@ public final class MailFilter {
         return to == null || received <= to;
     }
 
-    /** 命中的 PDF 附件（按邮件内序号顺序）。非 PDF 一律忽略（R8）。 */
+    /**
+     * 命中的发票附件（按邮件内序号顺序）：PDF 本体，以及压缩包
+     * （2026-12-01 用户新增：票根 ETC 发票以 zip 投递，包内有 XML + PDF + OFD，下载后取 PDF）。
+     *
+     * <p>其它类型一律忽略（R8）。压缩包要不要用，由下载层解出来看——这里不能提前判，
+     * 包内容只能下载后才知道。
+     */
     public List<MailAttachment> pdfAttachments(MailMessage message) {
         return message.attachments().stream()
-                .filter(a -> PdfDetector.isPdf(a.fileName(), a.contentType()))
+                .filter(a -> PdfDetector.isPdf(a.fileName(), a.contentType())
+                        || PdfDetector.isZip(a.fileName(), a.contentType()))
                 .toList();
     }
 }

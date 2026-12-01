@@ -50,6 +50,25 @@ public class MybatisGrabRecordStore implements GrabRecordStore {
     }
 
     @Override
+    public Map<String, String> grabbedInvoiceNos(String saveDir, String folder) {
+        List<GrabRecordEntity> rows = mapper.selectList(Wrappers.<GrabRecordEntity>lambdaQuery()
+                .select(GrabRecordEntity::getInvoiceNo, GrabRecordEntity::getFilePath)
+                .eq(GrabRecordEntity::getSaveDir, saveDir)
+                .eq(GrabRecordEntity::getFolder, folder)
+                .isNotNull(GrabRecordEntity::getInvoiceNo));
+
+        Map<String, String> numbers = new HashMap<>(Math.max(16, rows.size() * 2));
+        for (GrabRecordEntity row : rows) {
+            if (row.getInvoiceNo() == null || row.getInvoiceNo().isBlank()) {
+                continue;
+            }
+            numbers.put(row.getInvoiceNo().trim(), row.getFilePath());
+        }
+        log.info("[去重] 目录 {} 的 {} 已有 {} 个发票号码", saveDir, folder, numbers.size());
+        return numbers;
+    }
+
+    @Override
     public void save(GrabRecord record) {
         GrabRecordEntity entity = new GrabRecordEntity();
         entity.setSaveDir(record.saveDir());
@@ -60,6 +79,7 @@ public class MybatisGrabRecordStore implements GrabRecordStore {
         entity.setFilePath(record.filePath());
         entity.setFileSize(record.fileSize());
         entity.setSavedAt(record.savedAt());
+        entity.setInvoiceNo(record.invoiceNo());
         entity.setCreatedAt(record.savedAt());
         entity.setUpdatedAt(record.savedAt());
 

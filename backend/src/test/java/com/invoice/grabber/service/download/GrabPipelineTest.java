@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,6 +31,7 @@ import com.invoice.grabber.service.filter.FilterCriteria;
 import com.invoice.grabber.service.filter.MailScanner;
 import com.invoice.grabber.service.filter.PendingAttachment;
 import com.invoice.grabber.service.filter.ScanResult;
+import com.invoice.grabber.service.parse.StubParsers;
 import com.invoice.grabber.service.save.FileSaver;
 
 import jakarta.mail.Folder;
@@ -79,25 +81,40 @@ class GrabPipelineTest {
                 FilterCriteria.of(List.of("billing@meituan.com"), List.of("发票"), null, null), null, null);
 
         assertEquals(2, scan.matched());
-        assertEquals(2, scan.attachments().size());
+        assertEquals(3, scan.attachments().size(), "第二封的 zip 也进清单（包内可能是发票 PDF）");
         List<String> ids = scan.attachments().stream().map(PendingAttachment::attachmentId).toList();
-        assertEquals(List.of("1:发票.pdf", "2:statement.pdf"), ids);
+        assertEquals(List.of("1:发票.pdf", "1:归档.zip", "2:statement.pdf"), ids);
 
         DownloadSummary summary = new AttachmentDownloader(
-                new JakartaAttachmentFetcher(connection), new FileSaver())
+                new JakartaAttachmentFetcher(connection), new FileSaver(), StubParsers.hit())
                 .run(scan.attachments(), root, null, null);
 
         assertEquals(2, summary.ok());
         assertEquals(0, summary.failed());
+        assertEquals(3, summary.processed(), "假 zip 也算处理过（包内没 PDF → 过滤，不计失败）");
 
-        assertArrayEquals(INVOICE, Files.readAllBytes(root.resolve("2026/11/发票.pdf")));
-        assertArrayEquals(STATEMENT, Files.readAllBytes(root.resolve("2026/11/statement.pdf")));
+        // 新抓取模式：按「类别-金额-接收日期」命名（日期取 INTERNALDATE，不补零）
+        assertArrayEquals(INVOICE, readNamed(root, "油票-", INVOICE));
+        assertArrayEquals(STATEMENT, readNamed(root, "油票-", STATEMENT));
 
         // 第一封的 PDF 在第 2 段；第二封的 PDF 在第 3 段（第 2 段是 zip）
         assertTrue(server.hasCommandMatching("BODY\\.PEEK\\[2\\]"), "实际命令：" + server.commands());
         assertTrue(server.hasCommandMatching("BODY\\.PEEK\\[3\\]"), "实际命令：" + server.commands());
         assertFalse(server.anyCommandContains("BODY[]"), "任何阶段都不该拉整封邮件");
         assertFalse(server.hasCommandMatching("BODY\\.PEEK\\[1\\]"), "正文段不该被取");
+    }
+
+    /** 按前缀 + 期望内容找文件（新命名金额随内容哈希，故不写死金额）。 */
+    private static byte[] readNamed(Path dir, String prefix, byte[] expected) throws IOException {
+        try (var files = Files.list(dir)) {
+            for (Path f : files.toList()) {
+                byte[] bytes = Files.readAllBytes(f);
+                if (f.getFileName().toString().startsWith(prefix) && java.util.Arrays.equals(bytes, expected)) {
+                    return bytes;
+                }
+            }
+        }
+        throw new AssertionError("未找到前缀为 " + prefix + " 且内容匹配的文件");
     }
 
     // ------------------------------------------------------------------ 夹具

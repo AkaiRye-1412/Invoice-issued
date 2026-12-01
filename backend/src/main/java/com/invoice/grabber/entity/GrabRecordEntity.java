@@ -24,6 +24,8 @@ public class GrabRecordEntity {
     private String filePath;
     private Long fileSize;
     private Long savedAt;
+    /** 发票号码：跨邮件的去重键（2026-12-01 用户新规则），未识别为 {@code null}。 */
+    private String invoiceNo;
     private Long createdAt;
     private Long updatedAt;
 
@@ -97,6 +99,14 @@ public class GrabRecordEntity {
 
     public void setSavedAt(Long savedAt) {
         this.savedAt = savedAt;
+    }
+
+    public String getInvoiceNo() {
+        return invoiceNo;
+    }
+
+    public void setInvoiceNo(String invoiceNo) {
+        this.invoiceNo = invoiceNo;
     }
 
     public Long getCreatedAt() {

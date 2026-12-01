@@ -6,9 +6,6 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -19,8 +16,8 @@ import java.util.stream.Stream;
  *
  * <p>三个必须守住的点：
  * <ol>
- *   <li><b>归档目录用到达时间</b>（{@code 保存根目录/年/月}，R11）。月份取的是邮件的
- *       {@code INTERNALDATE}，与 M3 筛选同源——否则会出现"11 月筛出来的邮件落到 10 月目录"。</li>
+ *   <li><b>直接落到配置的保存根目录</b>（按用户 2026-12-01 确认）：不再按到达时间建
+ *       {@code 年/月} 子目录。{@code receivedAt} 仅为兼容调用方保留，不参与路径计算。</li>
  *   <li><b>不覆盖</b>（R12）：同名文件已存在就 {@code 原名(1).pdf}；判重范围包含目录里已有的文件
  *       与本轮已落盘的文件（{@link #reserved}），避免同轮多封邮件的同名附件互相覆盖。</li>
  *   <li><b>不产生半截文件</b>：先写同目录临时文件，写完再原子改名。中途失败只留一个会被清理的
@@ -42,14 +39,7 @@ public final class FileSaver {
     /** 本轮已清理过残留临时文件的目录，避免每次都扫目录。 */
     private final Set<Path> cleaned = ConcurrentHashMap.newKeySet();
 
-    private final ZoneId zone;
-
     public FileSaver() {
-        this(ZoneId.systemDefault());
-    }
-
-    FileSaver(ZoneId zone) {
-        this.zone = zone;
     }
 
     /** 每轮开始调用：清掉上一轮的占用记录（临时文件残留另有年龄保护）。 */
@@ -62,8 +52,9 @@ public final class FileSaver {
      * 保存一个附件（不管内容是否重复都写新文件，重复时按重名规则加序号）。
      *
      * @param root         保存根目录（配置里的原值）
-     * @param receivedAt   邮件到达时间毫秒，决定 {@code 年/月}
-     * @param originalName 原始附件名，可空（为空用 {@code 附件<序号>.pdf}）
+     * @param receivedAt   邮件到达时间毫秒（保留参数，不影响落盘路径）
+     * @param originalName 期望的落盘名（调用方可能已按 {@link InvoiceFileName} 规则生成），
+     *                     可空（为空用 {@code 附件<序号>.pdf}）
      * @param index        附件序号
      * @param in           已解码的字节流，由本方法负责读到 EOF（不负责关闭）
      */
@@ -78,7 +69,8 @@ public final class FileSaver {
      * <p>为什么要有这一层（2026-11-30 用户确认）：同一张发票被重复投递时（如 12306 把同一份
      * PDF 发两封邮件），两封邮件的 UID 不同，按 {@code (mail_uid, attachment_id)} 去重判不出来，
      * 结果盘上多出一份 {@code 发票(1).pdf}。这层按"内容指纹 = 文件名 + 字节数"判，
-     * 与 UID 无关。
+     * 与 UID 无关。文件名取调用方生成后的落盘名（如 {@code 中国石化-2026-11-7.pdf}），
+     * 所以同一天同一关键词下重投的同内容附件同样能被判出。
      *
      * <p>比对放在**字节到手之后**：BODYSTRUCTURE 给的 size 是 base64 编码后的长度，
      * 与落盘字节数不是一回事，拿它当大小会永远判不中（所以宁可先下到临时文件再比）。
@@ -90,9 +82,8 @@ public final class FileSaver {
 
     private SaveOutcome write(Path root, long receivedAt, String originalName, int index, InputStream in,
             boolean reuseSameContent) throws IOException {
-        String year = String.valueOf(yearOf(receivedAt));
-        String month = String.format("%02d", monthOf(receivedAt));
-        Path dir = root.resolve(year).resolve(month);
+        // 用户要求：直接保存到配置的目录，不再建 年/月 子目录
+        Path dir = root;
         Files.createDirectories(dir);
         cleanStaleTempFiles(dir);
 
@@ -107,17 +98,16 @@ public final class FileSaver {
             throw e;
         }
 
-        String yearMonth = year + "/" + month + "/";
         if (reuseSameContent) {
             Path same = sameContentFile(dir, baseName, size);
             if (same != null) {
                 deleteQuietly(temp);
-                return SaveOutcome.reused(new SavedFile(same, yearMonth + baseName, baseName, size));
+                return SaveOutcome.reused(new SavedFile(same, baseName, baseName, size));
             }
         }
 
         String fileName = uniqueName(dir, baseName);
-        String relative = yearMonth + fileName;
+        String relative = fileName;
         Path target = dir.resolve(fileName);
         try {
             move(temp, target);
@@ -147,14 +137,6 @@ public final class FileSaver {
             // 读不到大小就当它不是同一份，宁可多存一份也不要误判成重复而丢文件
             return null;
         }
-    }
-
-    int yearOf(long millis) {
-        return ZonedDateTime.ofInstant(Instant.ofEpochMilli(millis), zone).getYear();
-    }
-
-    int monthOf(long millis) {
-        return ZonedDateTime.ofInstant(Instant.ofEpochMilli(millis), zone).getMonthValue();
     }
 
     /** 同目录同名 → {@code 原名(n).扩展名}，n 从 1 递增；命中即占用，防止同轮并发覆盖。 */

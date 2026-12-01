@@ -75,7 +75,7 @@ class MybatisGrabRecordStoreTest {
         store.save(record(dir, "INBOX", 100L, "1:发票.pdf"));
 
         Map<String, String> sameScope = store.grabbedFiles(dir, "INBOX");
-        assertEquals("2026/11/a.pdf", sameScope.get(GrabRecordStore.keyOf(100L, "1:发票.pdf")),
+        assertEquals("a.pdf", sameScope.get(GrabRecordStore.keyOf(100L, "1:发票.pdf")),
                 "记录要带出相对路径，编排层靠它判断文件还在不在");
 
         assertFalse(store.grabbedFiles(BASE.resolve("other").toString(), "INBOX")
@@ -88,8 +88,8 @@ class MybatisGrabRecordStoreTest {
     @DisplayName("同一附件再次写入是覆盖，不是报错（文件被删后重抓会走到这里）")
     void savingSameAttachmentOverwrites() {
         String dir = BASE.resolve("dup").toString();
-        store.save(new GrabRecord(dir, "INBOX", 200L, "1:a.pdf", "a.pdf", "2026/11/a.pdf", 12L, 1L));
-        store.save(new GrabRecord(dir, "INBOX", 200L, "1:a.pdf", "a.pdf", "2026/11/a.pdf", 34L, 2L));
+        store.save(new GrabRecord(dir, "INBOX", 200L, "1:a.pdf", "a.pdf", "a.pdf", 12L, 1L));
+        store.save(new GrabRecord(dir, "INBOX", 200L, "1:a.pdf", "a.pdf", "a.pdf", 34L, 2L));
 
         List<GrabRecordEntity> rows = mapper.selectList(Wrappers.<GrabRecordEntity>lambdaQuery()
                 .eq(GrabRecordEntity::getSaveDir, dir));
@@ -103,7 +103,7 @@ class MybatisGrabRecordStoreTest {
     void persistsAllFields() {
         String dir = BASE.resolve("fields").toString();
         store.save(new GrabRecord(dir, "INBOX", 300L, "2:statement.pdf",
-                "statement(1).pdf", "2026/11/statement(1).pdf", 4096L, 1_700_000_000_000L));
+                "statement(1).pdf", "statement(1).pdf", 4096L, 1_700_000_000_000L));
 
         GrabRecordEntity row = mapper.selectOne(Wrappers.<GrabRecordEntity>lambdaQuery()
                 .eq(GrabRecordEntity::getMailUid, 300L));
@@ -111,7 +111,7 @@ class MybatisGrabRecordStoreTest {
         assertEquals("INBOX", row.getFolder());
         assertEquals("2:statement.pdf", row.getAttachmentId());
         assertEquals("statement(1).pdf", row.getFileName());
-        assertEquals("2026/11/statement(1).pdf", row.getFilePath());
+        assertEquals("statement(1).pdf", row.getFilePath());
         assertEquals(4096L, row.getFileSize());
         assertEquals(1_700_000_000_000L, row.getSavedAt());
         assertEquals(1_700_000_000_000L, row.getCreatedAt());
@@ -120,7 +120,7 @@ class MybatisGrabRecordStoreTest {
     // -------------------------------------------------------------- 辅助
 
     private static GrabRecord record(String saveDir, String folder, long uid, String attachmentId) {
-        return new GrabRecord(saveDir, folder, uid, attachmentId, "a.pdf", "2026/11/a.pdf", 12L,
+        return new GrabRecord(saveDir, folder, uid, attachmentId, "a.pdf", "a.pdf", 12L,
                 System.currentTimeMillis());
     }
 

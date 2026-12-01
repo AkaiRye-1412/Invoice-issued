@@ -25,6 +25,7 @@ import com.invoice.grabber.service.download.DownloadSummary;
 import com.invoice.grabber.service.filter.MailScanner;
 import com.invoice.grabber.service.filter.PendingAttachment;
 import com.invoice.grabber.service.filter.ScanResult;
+import com.invoice.grabber.service.parse.InvoiceParser;
 import com.invoice.grabber.service.save.FileSaver;
 
 /**
@@ -52,10 +53,17 @@ public final class GrabRunner {
     private final MailConnector connector;
     private final GrabRecordStore store;
     private final MailScanner scanner = new MailScanner();
+    private final InvoiceParser parser;
 
     public GrabRunner(MailConnector connector, GrabRecordStore store) {
+        this(connector, store, new InvoiceParser());
+    }
+
+    /** 测试可注入 stub parser，隔离 PDF 解析行为。 */
+    public GrabRunner(MailConnector connector, GrabRecordStore store, InvoiceParser parser) {
         this.connector = connector;
         this.store = store;
+        this.parser = parser;
     }
 
     /**
@@ -129,13 +137,15 @@ public final class GrabRunner {
                 Path root = Path.of(saveDir);
                 for (PendingAttachment item : scan.attachments()) {
                     String relative = grabbed.get(GrabRecordStore.keyOf(item.mailUid(), item.attachmentId()));
+                    String shown = item.isBodyInvoice()
+                            ? "邮件正文发票（uid=" + item.mailUid() + "）"
+                            : displayName(item.fileName(), item.index());
                     if (relative != null && exists(root, relative)) {
                         skip++;
-                        out.onLog("skip", "[跳过] " + displayName(item.fileName(), item.index())
-                                + " → 本地记录已存在");
+                        out.onLog("skip", "[跳过] " + shown + " → 本地记录已存在");
                     } else {
                         if (relative != null) {
-                            out.onLog("info", "[重抓] " + displayName(item.fileName(), item.index())
+                            out.onLog("info", "[重抓] " + shown
                                     + " → 记录里记的是 " + relative + "，但文件已不在，重新下载");
                         }
                         pending.add(item);
@@ -156,22 +166,39 @@ public final class GrabRunner {
             out.onProgress(c.snapshot());
 
             AttachmentDownloader downloader = new AttachmentDownloader(
-                    new JakartaAttachmentFetcher(conn), new FileSaver());
+                    new JakartaAttachmentFetcher(conn), new FileSaver(), parser);
+            // 跨邮件发票号码去重：只查一次，取"本地已有且文件还在"的号码 → 路径
+            Map<String, String> knownInvoiceNos;
+            try {
+                knownInvoiceNos = existingInvoiceNos(store.grabbedInvoiceNos(saveDir, MailEndpoint.INBOX),
+                        Path.of(saveDir));
+            } catch (RuntimeException e) {
+                // 查不到就当没有：多存一份同名（会被同名判重挡住）比整轮不下更安全
+                sys.warn("查询发票号码记录失败，本轮按无历史号码处理", e);
+                knownInvoiceNos = Map.of();
+            }
             DownloadSummary summary;
             try {
                 summary = downloader.run(pending, Path.of(saveDir), cancelled, result -> {
                     c.current++;
-                    if (!result.success()) {
+                    if (result.filtered()) {
+                        // 内容不含目标抬头：不落盘、不写记录，下轮重新判定
+                        c.skip++;
+                        out.onLog("skip", "[过滤] " + shownName(result)
+                                + " → " + result.reason());
+                    } else if (!result.success()) {
                         c.fail++;
                         out.onLog("fail", "[失败] " + shownName(result)
                                 + " → " + result.reason() + "，下轮自动重试");
                     } else if (result.duplicate()) {
-                        // 同名同大小：内容已在盘上，没写新文件，所以不算"成功"
+                        // 内容已在盘上：同号（跨邮件）或同名同大小，都没写新文件，所以不算"成功"
                         c.skip++;
                         // 记录也要写：否则下轮它仍不在已抓集合里，会再下一遍（虽然不会再落盘，但白费流量）
                         persist(saveDir, result);
-                        out.onLog("skip", "[跳过] " + shownName(result)
-                                + " → 本地已有同名同大小文件，内容重复");
+                        String why = result.reason() != null && !result.reason().isBlank()
+                                ? result.reason()
+                                : "本地已有同名同大小文件，内容重复";
+                        out.onLog("skip", "[跳过] " + shownName(result) + " → " + why);
                     } else {
                         c.ok++;
                         if (!persist(saveDir, result)) {
@@ -182,7 +209,7 @@ public final class GrabRunner {
                                 + " → 已保存 " + result.relativePath());
                     }
                     out.onProgress(c.snapshot());
-                });
+                }, knownInvoiceNos);
             } catch (BizException e) {
                 // 连接死了：已成功的照常计数，本轮中止（R20）
                 return failed(cancelled, e.getMessage(), c);
@@ -216,12 +243,32 @@ public final class GrabRunner {
         }
         try {
             store.save(new GrabRecord(saveDir, MailEndpoint.INBOX, result.mailUid(), result.attachmentId(),
-                    leafName(relative), relative, result.size(), System.currentTimeMillis()));
+                    leafName(relative), relative, result.size(), System.currentTimeMillis(),
+                    result.invoiceNo()));
             return true;
         } catch (RuntimeException e) {
             sys.warn("写入抓取记录失败：uid={} attachment={}", result.mailUid(), result.attachmentId(), e);
             return false;
         }
+    }
+
+    /**
+     * 历史发票号码里，哪些"文件还在盘上"。
+     *
+     * <p>只认文件还在的号码，理由和 {@link #exists} 一样：用户清空目录后必须能重新抓，
+     * 否则界面会一直显示"跳过"，目录里却一个文件都没有。
+     */
+    private static Map<String, String> existingInvoiceNos(Map<String, String> stored, Path root) {
+        if (stored == null || stored.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> kept = new java.util.HashMap<>(Math.max(16, stored.size() * 2));
+        for (Map.Entry<String, String> entry : stored.entrySet()) {
+            if (exists(root, entry.getValue())) {
+                kept.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return kept;
     }
 
     // -------------------------------------------------------------- 内部工具
@@ -275,7 +322,7 @@ public final class GrabRunner {
         return result.relativePath() == null ? "附件（无文件名）" : leafName(result.relativePath());
     }
 
-    /** {@code 2026/11/发票.pdf} → {@code 发票.pdf}（SavedFile 用正斜杠拼相对路径）。 */
+    /** 取相对路径的文件名部分（SavedFile 用正斜杠拼相对路径，兼容历史带目录的记录）。 */
     private static String leafName(String relativePath) {
         int slash = relativePath.lastIndexOf('/');
         return slash < 0 ? relativePath : relativePath.substring(slash + 1);

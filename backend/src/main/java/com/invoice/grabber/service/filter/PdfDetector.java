@@ -35,4 +35,31 @@ public final class PdfDetector {
         }
         return false;
     }
+
+    /**
+     * 是否压缩包附件（2026-12-01 用户新增：票根 ETC 发票以 zip 投递，包内有 PDF）。
+     *
+     * <p>同样「扩展名优先 + MIME 兜底」：QQ 邮箱常把 zip 标成 {@code application/octet-stream}，
+     * 只认 MIME 会漏；而 {@code octet-stream} 又太宽，不能反过来当成 zip 的依据。
+     * 真正的兜底是下载后看文件头（{@code PK\u0003\u0004}），见 {@code ZipInvoiceExtractor}。
+     */
+    public static boolean isZip(String fileName, String contentType) {
+        if (fileName != null) {
+            String name = fileName.trim().toLowerCase(Locale.ROOT);
+            if (name.endsWith(".zip")) {
+                return true;
+            }
+        }
+        if (contentType != null) {
+            String type = contentType.toLowerCase(Locale.ROOT);
+            int semicolon = type.indexOf(';');
+            if (semicolon >= 0) {
+                type = type.substring(0, semicolon);
+            }
+            type = type.trim();
+            return type.equals("application/zip") || type.equals("application/x-zip-compressed")
+                    || type.equals("multipart/x-zip");
+        }
+        return false;
+    }
 }

@@ -54,6 +54,12 @@
             <artifactId>jna</artifactId>
             <version>${jna.version}</version>
         </dependency>
+        <!-- PDF 文本解析：按发票内容筛选购买方、识别类别与金额（不依赖 OCR） -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>3.0.3</version>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>

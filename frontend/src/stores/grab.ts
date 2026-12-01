@@ -104,8 +104,31 @@ export const useGrabStore = defineStore('grab', () => {
   async function settle(): Promise<void> {
     closeStream()
     stopping.value = false
+    errorText.value = ''
     await refresh()
     await loadLog()
+  }
+
+  /**
+   * 停止后的兜底：SSE 的 aborted 事件可能因连接被顶掉/断开而送不到，
+   * 只靠事件收口会让「正在停止…」永久卡住。这里主动轮询直到后端回到 IDLE，
+   * 再走同一套 settle() 收口。正常 SSE 到达时会 settle 两次，settle 幂等无妨。
+   */
+  async function waitIdleThenSettle(): Promise<void> {
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      try {
+        const latest = await api<Status>('/api/grab/status')
+        if (latest.state === 'IDLE') {
+          await settle()
+          return
+        }
+      } catch {
+        // 轮询期间的连接抖动就重试，下一轮再判断
+      }
+    }
+    await settle() // 超时也强制收口，至少把按钮恢复，不让界面卡死
   }
 
   function handle(error: unknown): void {
@@ -162,7 +185,14 @@ export const useGrabStore = defineStore('grab', () => {
     stopping.value = true
     try {
       await api('/api/grab/stop', { method: 'POST' })
+      // 不干等 SSE：主动轮询到后端 IDLE 再收口，避免事件丢失时按钮卡死
+      await waitIdleThenSettle()
     } catch (error) {
+      // 6002/6003（无任务可停 / 无日志）说明任务其实已结束，按正常收口处理
+      if (error instanceof ApiError && (error.code === 6002 || error.code === 6003)) {
+        await settle()
+        return
+      }
       stopping.value = false
       handle(error)
       await refresh()

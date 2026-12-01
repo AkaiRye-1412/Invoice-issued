@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
  */
 public final class FileNameSanitizer {
 
-    /** 总长上限（按 UTF-16 计）：为 {@code 保存根目录/年/月/} 与 260 字符路径上限留余量。 */
+    /** 总长上限（按 UTF-16 计）：为根目录前缀与 260 字符路径上限留余量。 */
     static final int MAX_LENGTH = 120;
 
     /** Windows 非法字符 + 控制字符。 */

@@ -75,17 +75,46 @@ class MailScannerTest {
         assertEquals(11L, pending.mailUid());
         assertEquals("1:a.pdf", pending.attachmentId());
         assertEquals("application/pdf", pending.contentType());
+        assertEquals("发票", pending.nameKeyword(), "命中的关键词要带到落盘阶段用于命名");
     }
 
     @Test
-    @DisplayName("命中但邮件里没有 PDF：命中数算 1，待下载为空（R13 汇总 0/0/0）")
+    @DisplayName("命中但邮件里没有 PDF/压缩包：命中数算 1，待下载为空（R13 汇总 0/0/0）")
     void matchedWithoutPdf() {
         FakeReader reader = new FakeReader(List.of(
-                mail(21, NOV_10, "a@b.com", "发票", new MailAttachment(1, "x.zip", "application/zip", 1))), false);
+                mail(21, NOV_10, "a@b.com", "发票", new MailAttachment(1, "x.docx", "application/msword", 1))), false);
 
         ScanResult result = new MailScanner().scan(reader, FilterCriteria.all(), null, null);
 
         assertEquals(1, result.matched());
+        assertTrue(result.nothingToDownload());
+    }
+
+    @Test
+    @DisplayName("无 PDF 附件但正文含雅科贝思：生成正文发票待处理项")
+    void producesBodyInvoice() {
+        String body = "购方名称：雅科贝思精密机电（上海）有限公司 金额合计：15.00";
+        MailMessage m = new MailMessage(55, NOV_10, List.of("a@b.com"), "开具发票", List.of(), body);
+        FakeReader reader = new FakeReader(List.of(m), false);
+
+        ScanResult result = new MailScanner().scan(reader, FilterCriteria.all(), null, null);
+
+        assertEquals(1, result.attachments().size());
+        PendingAttachment item = result.attachments().get(0);
+        assertTrue(item.isBodyInvoice());
+        assertEquals(55L, item.mailUid());
+        assertEquals(body, item.fileName(), "正文文本要带到下载层供提取链接/渲染");
+    }
+
+    @Test
+    @DisplayName("无 PDF 附件且正文不含雅科贝思：不生成待处理项")
+    void skipsBodyWithoutBuyer() {
+        MailMessage m = new MailMessage(56, NOV_10, List.of("a@b.com"), "通知",
+                List.of(), "这是一封普通通知邮件");
+        FakeReader reader = new FakeReader(List.of(m), false);
+
+        ScanResult result = new MailScanner().scan(reader, FilterCriteria.all(), null, null);
+
         assertTrue(result.nothingToDownload());
     }
 
@@ -133,6 +162,52 @@ class MailScannerTest {
             partial.add(mail(32, NOV_10, "a@b.com", "发票"));
             return new HeaderScan(partial, 2, true);
         }
+    }
+
+    @Test
+    @DisplayName("无 PDF 附件但正文含发票号码：生成正文发票待处理项(dev-号码)")
+    void producesBodyInvoiceByInvoiceNo() {
+        String body = "尊敬的客户：发票号码：26117000001494765678，请查收。";
+        MailMessage m = new MailMessage(57, NOV_10, List.of("jd@jd.com"), "您的订单已开票", List.of(), body);
+        ScanResult result = new MailScanner().scan(new FakeReader(List.of(m), false),
+                FilterCriteria.all(), null, null);
+
+        assertEquals(1, result.attachments().size());
+        assertTrue(result.attachments().get(0).isBodyInvoice());
+    }
+
+    @Test
+    @DisplayName("正文无号码也无雅科贝思，但主题含发票：也要抓(用户新规则)")
+    void producesBodyInvoiceBySubject() {
+        String body = "您的订单【3631468004195950】已开具电子发票，请点击链接下载。";
+        MailMessage m = new MailMessage(58, NOV_10, List.of("customer_service@jd.com"),
+                "您的京东订单【3631468004195950】电子发票已开具", List.of(), body);
+        ScanResult result = new MailScanner().scan(new FakeReader(List.of(m), false),
+                FilterCriteria.all(), null, null);
+
+        assertEquals(1, result.attachments().size());
+        assertTrue(result.attachments().get(0).isBodyInvoice());
+    }
+
+    @Test
+    @DisplayName("主题与正文都没有发票信息：不生成待处理项")
+    void skipsNonInvoiceMail() {
+        MailMessage m = new MailMessage(59, NOV_10, List.of("news@x.com"), "本周资讯",
+                List.of(), "这是一封普通营销邮件");
+        ScanResult result = new MailScanner().scan(new FakeReader(List.of(m), false),
+                FilterCriteria.all(), null, null);
+
+        assertTrue(result.nothingToDownload());
+    }
+
+    @Test
+    @DisplayName("主题含发票但正文为空：不生成正文项（没内容可解析）")
+    void skipsEmptyBody() {
+        MailMessage m = new MailMessage(60, NOV_10, List.of("a@b.com"), "电子发票", List.of(), null);
+        ScanResult result = new MailScanner().scan(new FakeReader(List.of(m), false),
+                FilterCriteria.all(), null, null);
+
+        assertTrue(result.nothingToDownload());
     }
 
     @Test

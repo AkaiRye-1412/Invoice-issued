@@ -11,10 +11,17 @@ package com.invoice.grabber.service.orchestrator;
  * @param mailUid      IMAP UID
  * @param attachmentId 去重键 {@code "序号:原文件名"}
  * @param fileName     实际落盘文件名
- * @param filePath     相对保存根目录的路径，如 {@code 2026/11/发票.pdf}
+ * @param filePath     相对保存根目录的路径，现在是文件名，如 {@code 发票.pdf}
  * @param fileSize     字节数
  * @param savedAt      落盘完成时间（毫秒）
+ * @param invoiceNo    发票号码（跨邮件去重键），未识别为 {@code null}
  */
 public record GrabRecord(String saveDir, String folder, long mailUid, String attachmentId,
-        String fileName, String filePath, long fileSize, long savedAt) {
+        String fileName, String filePath, long fileSize, long savedAt, String invoiceNo) {
+
+    /** 兼容旧调用：无发票号码。 */
+    public GrabRecord(String saveDir, String folder, long mailUid, String attachmentId,
+            String fileName, String filePath, long fileSize, long savedAt) {
+        this(saveDir, folder, mailUid, attachmentId, fileName, filePath, fileSize, savedAt, null);
+    }
 }
