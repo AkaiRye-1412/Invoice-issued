@@ -15,6 +15,19 @@ import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron'
  */
 
 const isDev = !app.isPackaged
+
+/**
+ * 关闭硬件加速（必须在 app ready 之前）。
+ *
+ * <p>本机（远程桌面 / 无独立显卡环境）的 GPU 进程会连续崩溃，Electron 直接
+ * `FATAL: GPU process isn't usable. Goodbye.` 退出，表现为双击图标闪一下就没。
+ * 开发期靠命令行 `--disable-gpu` 规避，打包后没有人替我们传这个参数，
+ * 所以在这里写死。界面是纯表单 + 日志列表，软渲染完全够用。
+ */
+app.disableHardwareAcceleration()
+// 部分机器的沙箱初始化失败也会导致启动即退，与开发期启动参数保持一致
+app.commandLine.appendSwitch('no-sandbox')
+
 // 开发期用固定令牌，便于 Postman / 浏览器直连调试（02 §5.2 Q2）；打包后每次启动随机生成
 const appToken = isDev ? 'dev-token' : randomBytes(24).toString('hex')
 

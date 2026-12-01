@@ -20,11 +20,22 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# electron / NSIS 打包工具都从 GitHub 下载，国内经常卡到 10 分钟超时才失败。
+# 默认走 npmmirror，外部若已设置则尊重外部值。
+if (-not $env:ELECTRON_MIRROR) {
+    $env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
+}
+if (-not $env:ELECTRON_BUILDER_BINARIES_MIRROR) {
+    $env:ELECTRON_BUILDER_BINARIES_MIRROR = 'https://npmmirror.com/mirrors/electron-builder-binaries/'
+}
 $root = Split-Path -Parent $PSScriptRoot
 $desktop = Join-Path $root 'desktop'
 $pack = Join-Path $desktop 'pack'
 
-$pkg = Get-Content (Join-Path $desktop 'package.json') -Raw | ConvertFrom-Json
+# 必须显式指定 UTF8：PowerShell 5.1 默认按系统 ANSI 读取，
+# package.json 里的中文 description 会被截断成乱码，导致 ConvertFrom-Json 直接报错。
+$pkg = Get-Content (Join-Path $desktop 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $version = $pkg.version
 Write-Host "打包 发票抓取 v$version" -ForegroundColor Cyan
 
@@ -65,7 +76,8 @@ if ($SkipRuntime -and (Test-Path (Join-Path $runtime 'bin\java.exe'))) {
     if (Test-Path $runtime) {
         Remove-Item -LiteralPath $runtime -Recurse -Force -ErrorAction SilentlyContinue
     }
-    New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+    if (Test-Path $runtime) { throw "无法清空旧运行时目录：$runtime（可能被占用）" }
+    # 注意：jlink --output 要求目标目录不存在，它会自己创建，这里绝不能预先 New-Item。
     # 模块清单：Spring Boot 内嵌 Tomcat + SQLite + JavaMail(TLS→jdk.crypto.ec) + JNA + 中文本地化
     & jlink.exe --add-modules java.base,java.compiler,java.datatransfer,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.rmi,java.scripting,java.security.jgss,java.security.sasl,java.sql,java.sql.rowset,java.transaction.xa,java.xml,jdk.crypto.cryptoki,jdk.crypto.ec,jdk.jfr,jdk.management,jdk.unsupported,jdk.zipfs,jdk.localedata --strip-debug --no-man-pages --no-header-files --compress=2 --output $runtime
     if ($LASTEXITCODE -ne 0) { throw 'jlink 失败（需要 JDK 17，JRE 没有 jlink）' }
@@ -83,6 +95,17 @@ if (Test-Path $packFrontend) {
 Copy-Item (Join-Path $root 'frontend\dist') $packFrontend -Recurse -Force
 
 # ---------- 5. electron-builder ----------
+# 主进程 TS 必须先编译：electron-builder 的 files 只包含 dist/**，
+# 改了 desktop/src 却没编译，会把旧的主进程代码打进安装包（踩过：disableHardwareAcceleration 没生效）。
+Write-Host '[5/5] 编译 Electron 主进程 ...' -ForegroundColor DarkGray
+Push-Location $desktop
+try {
+    & npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw 'Electron 主进程编译失败' }
+} finally {
+    Pop-Location
+}
+
 $out = Join-Path $env:TEMP ("invoice-grabber-pack-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 Write-Host "[5/5] electron-builder 输出到 $out" -ForegroundColor DarkGray
 Push-Location $desktop
